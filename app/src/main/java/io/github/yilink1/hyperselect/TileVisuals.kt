@@ -2,6 +2,14 @@ package io.github.yilink1.hyperselect
 
 import android.content.ComponentName
 import android.content.Context
+import android.content.res.Resources
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.PorterDuff
+import android.graphics.Rect
+import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.util.TypedValue
@@ -96,6 +104,141 @@ object TileVisuals {
         "dtmdtm" to R.drawable.ic_qs_workstation
     )
 
+    private const val SYSTEMUI_PKG = "com.android.systemui"
+    private const val SYSTEMUI_PLUGIN_PKG = "miui.systemui.plugin"
+    private const val ANDROID_PKG = "android"
+
+    /** 运行时优先从用户设备自带的 SystemUI / Plugin 读取原生控制中心图标（不打包厂商素材），找不到时退回本地矢量兜底。 */
+    private val SYSTEMUI_ICON_CANDIDATES: Map<String, List<Pair<String, String>>> = mapOf(
+        "mute" to listOf(SYSTEMUI_PLUGIN_PKG to "flip_qs_mute", SYSTEMUI_PKG to "ic_cc_qs_mute_on"),
+        "bt" to listOf(SYSTEMUI_PKG to "ic_cc_qs_bluetooth_off", SYSTEMUI_PLUGIN_PKG to "flip_qs_bluetooth"),
+        "nfc" to listOf(SYSTEMUI_PKG to "ic_cc_qs_nfc_off", SYSTEMUI_PLUGIN_PKG to "flip_qs_nfc"),
+        "flashlight" to listOf(SYSTEMUI_PLUGIN_PKG to "flip_qs_flashlight", SYSTEMUI_PKG to "ic_cc_qs_flashlight_off"),
+        "screenshot" to listOf(SYSTEMUI_PKG to "ic_cc_qs_screen_shot_off", SYSTEMUI_PLUGIN_PKG to "flip_qs_screen_shot"),
+        "batterysaver" to listOf(SYSTEMUI_PKG to "ic_cc_qs_power_save_off", SYSTEMUI_PLUGIN_PKG to "flip_qs_battery_saver"),
+        "battery" to listOf(SYSTEMUI_PKG to "ic_cc_qs_power_save_off", SYSTEMUI_PLUGIN_PKG to "flip_qs_battery_saver"),
+        "rotation" to listOf(SYSTEMUI_PKG to "ic_cc_qs_rotation_lock_off", SYSTEMUI_PLUGIN_PKG to "flip_qs_rotation_lock"),
+        "papermode" to listOf(SYSTEMUI_PKG to "ic_cc_qs_paper_mode_off", SYSTEMUI_PLUGIN_PKG to "flip_qs_paper_mode"),
+        "gps" to listOf(SYSTEMUI_PKG to "ic_cc_qs_gps_off", SYSTEMUI_PKG to "ic_cc_qs_location_off"),
+        "location" to listOf(SYSTEMUI_PKG to "ic_cc_qs_location_off", SYSTEMUI_PKG to "ic_cc_qs_gps_off"),
+        "hotspot" to listOf(SYSTEMUI_PKG to "ic_cc_qs_hotspot_off", SYSTEMUI_PLUGIN_PKG to "flip_qs_hotspot"),
+        "airplane" to listOf(SYSTEMUI_PKG to "ic_cc_qs_airplane_off", SYSTEMUI_PLUGIN_PKG to "flip_qs_airplane"),
+        "quietmode" to listOf(SYSTEMUI_PKG to "ic_cc_qs_quiet_off", SYSTEMUI_PLUGIN_PKG to "flip_qs_quiet"),
+        "dnd" to listOf(SYSTEMUI_PKG to "ic_cc_qs_quiet_off", SYSTEMUI_PLUGIN_PKG to "flip_qs_quiet"),
+        "night" to listOf(SYSTEMUI_PKG to "ic_cc_qs_night_mode_off", SYSTEMUI_PLUGIN_PKG to "flip_qs_night_mode"),
+        "dark" to listOf(SYSTEMUI_PKG to "ic_cc_qs_night_mode_off", SYSTEMUI_PKG to "qs_light_dark_theme_icon_off"),
+        "screenrecorder" to listOf(SYSTEMUI_PLUGIN_PKG to "flip_qs_screen_record", SYSTEMUI_PKG to "qs_screen_record_icon_off"),
+        "screenrecord" to listOf(SYSTEMUI_PLUGIN_PKG to "flip_qs_screen_record", SYSTEMUI_PKG to "qs_screen_record_icon_off"),
+        "aisubtitles" to listOf(SYSTEMUI_PLUGIN_PKG to "ic_qs_aisubtitles", SYSTEMUI_PLUGIN_PKG to "ic_qs_aisubtitles_global"),
+        "freeformhang" to listOf(SYSTEMUI_PLUGIN_PKG to "ic_qs_hang"),
+        "cast" to listOf(SYSTEMUI_PKG to "ic_cast"),
+        "wifi" to listOf(SYSTEMUI_PKG to "ic_cc_qs_wifi_off", SYSTEMUI_PKG to "ic_qs_wifi_off"),
+        "internet" to listOf(SYSTEMUI_PKG to "ic_cc_qs_wifi_off", SYSTEMUI_PKG to "ic_qs_wifi_off"),
+        "cell" to listOf(SYSTEMUI_PKG to "ic_cc_qs_cellular_off", SYSTEMUI_PKG to "ic_qs_data_off"),
+        "autobrightness" to listOf(SYSTEMUI_PKG to "ic_cc_qs_auto_brightness_off", SYSTEMUI_PLUGIN_PKG to "flip_qs_auto_brightness"),
+        "vibrate" to listOf(SYSTEMUI_PKG to "ic_cc_qs_vibrate_off", SYSTEMUI_PLUGIN_PKG to "flip_qs_vibrate"),
+        "sync" to listOf(SYSTEMUI_PKG to "ic_cc_qs_sync_off", SYSTEMUI_PKG to "ic_qs_sync_off"),
+        "screenlock" to listOf(SYSTEMUI_PKG to "ic_cc_qs_screen_lock_off", SYSTEMUI_PLUGIN_PKG to "flip_qs_screen_lock"),
+        "scanner" to listOf(SYSTEMUI_PLUGIN_PKG to "ic_qs_scanner", SYSTEMUI_PKG to "ic_qr_code_scanner"),
+        "qr_code_scanner" to listOf(SYSTEMUI_PKG to "ic_qr_code_scanner", SYSTEMUI_PLUGIN_PKG to "ic_qs_scanner"),
+        "wirelesspower" to listOf(SYSTEMUI_PLUGIN_PKG to "ic_qs_wireless_chg_disabled", SYSTEMUI_PKG to "ic_reverse_charging"),
+        "reverse" to listOf(SYSTEMUI_PKG to "ic_reverse_charging", SYSTEMUI_PLUGIN_PKG to "ic_qs_wireless_chg_disabled"),
+        "dolbyatomssound" to listOf(SYSTEMUI_PLUGIN_PKG to "ic_qs_dolby_atoms_disable"),
+        "controls" to listOf(SYSTEMUI_PKG to "controls_icon"),
+        "googlehome" to listOf(SYSTEMUI_PKG to "ic_qs_googlehome"),
+        "wallet" to listOf(SYSTEMUI_PKG to "ic_wallet_lockscreen"),
+        "googlepay" to listOf(SYSTEMUI_PKG to "ic_qs_googlepay"),
+        "aitranslate" to listOf(SYSTEMUI_PLUGIN_PKG to "ic_qs_aitranslate"),
+        "voicetrans" to listOf(SYSTEMUI_PLUGIN_PKG to "ic_qs_char_voice_trans_new"),
+        "mictoggle" to listOf(SYSTEMUI_PKG to "ic_privacy_icon_mic", SYSTEMUI_PKG to "ic_mic_26dp"),
+        "cameratoggle" to listOf(SYSTEMUI_PKG to "qs_camera_access_icon_off", SYSTEMUI_PKG to "ic_privacy_icon_camera"),
+        "satellite" to listOf(SYSTEMUI_PKG to "ic_qs_satellite_disable"),
+        "taskmanager" to listOf(SYSTEMUI_PKG to "ic_qs_taskmanager"),
+        "settings" to listOf(SYSTEMUI_PKG to "ic_cc_qs_settings"),
+        "work" to listOf(SYSTEMUI_PKG to "ic_work_app_badge"),
+        "workmode" to listOf(SYSTEMUI_PKG to "ic_work_app_badge"),
+        "inversion" to listOf(SYSTEMUI_PKG to "qs_invert_colors_icon_off"),
+        "color_correction" to listOf(SYSTEMUI_PKG to "ic_qs_color_correction"),
+        "onehanded" to listOf(ANDROID_PKG to "ic_qs_one_handed_mode"),
+        "font_scaling" to listOf(SYSTEMUI_PKG to "ic_qs_font_scaling"),
+        "hearingassisttile" to listOf(SYSTEMUI_PLUGIN_PKG to "ic_qs_hearing_assist_disable", SYSTEMUI_PKG to "qs_hearing_devices_icon"),
+        "hearing_devices" to listOf(SYSTEMUI_PKG to "qs_hearing_devices_icon", SYSTEMUI_PKG to "ic_bt_hearing_aid"),
+        "carsickness" to listOf(SYSTEMUI_PLUGIN_PKG to "ic_qs_carsickness"),
+        "alarm" to listOf(SYSTEMUI_PKG to "ic_alarm"),
+        "saver" to listOf(SYSTEMUI_PKG to "qs_data_saver_icon_on", SYSTEMUI_PKG to "qs_data_saver_icon_off"),
+        "dtmdtm" to listOf(SYSTEMUI_PLUGIN_PKG to "ic_qs_desktop"),
+        "uwb_shp" to listOf(SYSTEMUI_PLUGIN_PKG to "ic_qs_uwb_smarthome")
+    )
+
+    private val pkgResourcesCache = HashMap<String, Resources?>()
+
+    private fun getPackageResources(context: Context, pkg: String): Resources? =
+        pkgResourcesCache.getOrPut(pkg) {
+            runCatching { context.packageManager.getResourcesForApplication(pkg) }.getOrNull()
+        }
+
+    @Suppress("DiscouragedApi")
+    private fun loadSystemUiIcon(context: Context, spec: String): Drawable? {
+        val candidates = SYSTEMUI_ICON_CANDIDATES[spec] ?: return null
+        for ((pkg, name) in candidates) {
+            val res = getPackageResources(context, pkg) ?: continue
+            val id = res.getIdentifier(name, "drawable", pkg)
+            if (id != 0) {
+                val raw = runCatching { res.getDrawable(id, null) }.getOrNull()
+                if (raw != null) return normalizeSystemIcon(context, raw)
+            }
+        }
+        return null
+    }
+
+    /** 按实际可见像素包围盒裁切并居中归一化，消除 26dp 静态矢量与 64dp 动画画布之间的视觉大小差异。 */
+    private fun normalizeSystemIcon(context: Context, drawable: Drawable): Drawable {
+        return runCatching {
+            val canvasSize = 144
+            val bmp = Bitmap.createBitmap(canvasSize, canvasSize, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(bmp)
+            val copy = (runCatching { drawable.constantState?.newDrawable() }.getOrNull() ?: drawable).mutate()
+            copy.setBounds(0, 0, canvasSize, canvasSize)
+            copy.draw(canvas)
+
+            var minX = canvasSize
+            var minY = canvasSize
+            var maxX = -1
+            var maxY = -1
+            for (y in 0 until canvasSize) {
+                for (x in 0 until canvasSize) {
+                    if (Color.alpha(bmp.getPixel(x, y)) > 20) {
+                        if (x < minX) minX = x
+                        if (x > maxX) maxX = x
+                        if (y < minY) minY = y
+                        if (y > maxY) maxY = y
+                    }
+                }
+            }
+            if (maxX < minX || maxY < minY) {
+                bmp.recycle()
+                return@runCatching drawable
+            }
+
+            val contentW = maxX - minX + 1
+            val contentH = maxY - minY + 1
+            val maxDim = maxOf(contentW, contentH)
+            val outSize = (maxDim * 1.24f).toInt().coerceAtLeast(1)
+            val out = Bitmap.createBitmap(outSize, outSize, Bitmap.Config.ARGB_8888)
+            val outCanvas = Canvas(out)
+            val dstLeft = (outSize - contentW) / 2
+            val dstTop = (outSize - contentH) / 2
+            outCanvas.drawBitmap(
+                bmp,
+                Rect(minX, minY, maxX + 1, maxY + 1),
+                Rect(dstLeft, dstTop, dstLeft + contentW, dstTop + contentH),
+                Paint(Paint.FILTER_BITMAP_FLAG)
+            )
+            bmp.recycle()
+            BitmapDrawable(context.resources, out)
+        }.getOrDefault(drawable)
+    }
+
     private val cache = HashMap<String, TileEntry>()
 
     fun splitSpecs(tiles: String): List<String> =
@@ -108,13 +251,18 @@ object TileVisuals {
         val cacheKey = "${context.resources.configuration.locales[0]}|$spec"
         return cache.getOrPut(cacheKey) {
             val label = TileBackupStore.parsePreviewLabels(context, spec).firstOrNull() ?: spec
-            val sys = SYSTEM_ICONS[spec]
-            if (sys != null) {
-                TileEntry(spec, label, ContextCompat.getDrawable(context, sys), true)
+            val sysUiIcon = loadSystemUiIcon(context, spec)
+            if (sysUiIcon != null) {
+                TileEntry(spec, label, sysUiIcon, true)
             } else {
-                val raw = loadCustomIcon(context, spec)
-                val mono = raw != null && TileIconHelper.isMonochrome(raw)
-                TileEntry(spec, label, raw, mono)
+                val sys = SYSTEM_ICONS[spec]
+                if (sys != null) {
+                    TileEntry(spec, label, ContextCompat.getDrawable(context, sys), true)
+                } else {
+                    val raw = loadCustomIcon(context, spec)
+                    val mono = raw != null && TileIconHelper.isMonochrome(raw)
+                    TileEntry(spec, label, raw, mono)
+                }
             }
         }
     }
@@ -174,8 +322,11 @@ object TileVisuals {
         }
         val icon = entry.icon
         if (icon != null) {
-            val d = (icon.constantState?.newDrawable(context.resources) ?: icon).mutate()
-            if (entry.monochrome) d.setTint(fg)
+            val d = (runCatching { icon.constantState?.newDrawable() }.getOrNull() ?: icon).mutate()
+            if (entry.monochrome) {
+                d.setTintMode(PorterDuff.Mode.SRC_IN)
+                d.setTint(fg)
+            }
             val pad = (size * if (entry.monochrome) 0.25f else 0.20f).toInt()
             circle.addView(ImageView(context).apply {
                 setImageDrawable(d)
