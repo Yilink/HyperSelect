@@ -124,7 +124,7 @@ class AboutActivity : AppCompatActivity() {
         }
 
         findViewById<View>(R.id.btnAboutGithub).setOnClickListener {
-            val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/yilink1/HyperSelect"))
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/Yilink/HyperSelect"))
             try {
                 startActivity(intent)
             } catch (_: Exception) {
