@@ -10,8 +10,8 @@ android {
         applicationId = "io.github.yilink1.hyperselect"
         minSdk = 31
         targetSdk = 35
-        versionCode = 10
-        versionName = "1.3.0"
+        versionCode = 11
+        versionName = "1.3.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
