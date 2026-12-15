@@ -65,6 +65,9 @@ abstract class ManageListActivity : AppCompatActivity() {
     /** 是否允许拖动调整顺序。子类的顺序若由系统决定、拖动无法落地时应关闭。 */
     protected open val supportsDragOrder: Boolean = true
 
+    /** 副标题是否优先显示应用名（包名的可读性差）。快捷方式页开启。 */
+    protected open val preferAppName: Boolean = false
+
     /** 顶部操作提示。关闭排序能力的页面只保留收纳说明。 */
     protected open val topHintRes: Int = R.string.manage_top_hint
 
@@ -129,6 +132,7 @@ abstract class ManageListActivity : AppCompatActivity() {
         ManageAdapter(
             enablePinnedSection = enablePinnedSection,
             isTileMode = isTileMode,
+            preferAppName = preferAppName,
             supportsDragOrder = supportsDragOrder,
             onRestore = { item -> restoreItem(item) },
             onPin = { item -> pinItem(item) },
@@ -918,7 +922,8 @@ abstract class ManageListActivity : AppCompatActivity() {
                 if (loaded && pinnedCount > 0) {
                     items.add(PopupMenuItem(getString(R.string.menu_clear_all_pins)) { clearAllPins() })
                 }
-            } else {
+            } else if (supportsDragOrder) {
+                // 顺序由系统决定的页面（如快捷方式）没有自己的顺序，恢复默认排序是无效操作。
                 items.add(PopupMenuItem(getString(R.string.menu_restore_default_order), enabled = loaded) { resetOrder() })
             }
             items.add(PopupMenuItem(getString(R.string.menu_hide_all), enabled = loaded) { bulk(false) })

@@ -27,6 +27,9 @@ class ShortcutActionActivity : ManageListActivity() {
     // 拖动无法影响桌面菜单的排序，保存了也不生效，直接关闭。
     override val supportsDragOrder: Boolean = false
 
+    // 副标题优先显示应用名，比包名直观。
+    override val preferAppName: Boolean = true
+
     // 因此顶部提示只保留收纳说明，不再提「调整排序」。
     override val topHintRes: Int = R.string.manage_top_hint_swipe_only
 
@@ -41,8 +44,9 @@ class ShortcutActionActivity : ManageListActivity() {
             setQueryFlags(
                 // 未指定包名时必须带 FLAG_MATCH_ALL_PACKAGES（ShortcutQuery 里是 @hide 常量，
                 // SDK 不暴露，取值 0x200），否则服务端只会返回默认桌面的那几条。
+                // 不带 FLAG_MATCH_PINNED：固定在桌面的独立图标属于桌面自己的数据，
+                // 收纳后也不会从长按菜单消失，列进来只会造成误会。
                 LauncherApps.ShortcutQuery.FLAG_MATCH_DYNAMIC or
-                    LauncherApps.ShortcutQuery.FLAG_MATCH_PINNED or
                     LauncherApps.ShortcutQuery.FLAG_MATCH_MANIFEST or
                     FLAG_MATCH_ALL_PACKAGES
             )

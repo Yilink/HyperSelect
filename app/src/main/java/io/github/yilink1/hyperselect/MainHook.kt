@@ -703,14 +703,17 @@ class MainHook : XposedModule() {
                 Class.forName("com.android.server.pm.ShortcutService\$LocalService", false, classLoader)
             }.getOrNull()
             val hostPermission = localService?.declaredMethods?.firstOrNull { m ->
-                // (userId, callingPackage, callingUid, callingPid)
+                // (userId, callingPackage, callingPid, callingUid)
                 m.name == "hasShortcutHostPermission" && m.parameterTypes.size == 4
             }
             if (hostPermission == null) {
                 log(Log.WARN, TAG, "hasShortcutHostPermission not found, Shortcuts page may stay empty")
             } else {
                 hook(hostPermission).intercept { chain ->
-                    val callingUid = chain.args.getOrNull(2) as? Int
+                    // OS 2（Android 15）上 ensureShortcutPermission 被内联，实际会走到这里。
+                    // callingUid 在两处签名里都是 args[3]，早先按 args[2]/args[1] 读会拿到 pid/userId，
+                    // 导致模块 uid 判定失败、抛出 SecurityException、列表为空。
+                    val callingUid = chain.args.getOrNull(3) as? Int
                     if (callingUid != null && isModuleCaller(callingUid, getSystemContext())) {
                         return@intercept true
                     }
@@ -719,7 +722,7 @@ class MainHook : XposedModule() {
                 log(Log.INFO, TAG, "Successfully hooked ShortcutService hasShortcutHostPermission")
             }
 
-            // 兜底：部分版本会把校验下沉到 ShortcutService 自己，(pkg, callingUid, callingPid, userId)
+            // 兜底：部分版本会把校验下沉到 ShortcutService 自己，(callingPackage, userId, callingPid, callingUid)
             val serviceClass = runCatching {
                 Class.forName("com.android.server.pm.ShortcutService", false, classLoader)
             }.getOrNull()
@@ -729,7 +732,7 @@ class MainHook : XposedModule() {
             }
             if (servicePermission != null) {
                 hook(servicePermission).intercept { chain ->
-                    val callingUid = chain.args.getOrNull(1) as? Int
+                    val callingUid = chain.args.getOrNull(3) as? Int
                     if (callingUid != null && isModuleCaller(callingUid, getSystemContext())) {
                         return@intercept true
                     }
@@ -753,7 +756,7 @@ class MainHook : XposedModule() {
                     if (isModuleCaller(callerUid, getSystemContext())) return@intercept raw
                     val blacklist = cachedRules?.shortcutBlacklist ?: emptySet()
                     if (blacklist.isEmpty()) return@intercept raw
-                    filterShortcuts(raw, getListMethod, sliceConstructor, blacklist, "ShortcutService")
+                    filterShortcuts(raw, getListMethod, sliceConstructor, blacklist, "ShortcutService", callerUid)
                 }
                 log(Log.INFO, TAG, "Successfully hooked ShortcutService getShortcuts")
             } else {
@@ -763,11 +766,12 @@ class MainHook : XposedModule() {
             hook(getShortcuts).intercept { chain ->
                 val raw = chain.proceed()
                 if (raw == null) return@intercept raw
+                val callerUid = Binder.getCallingUid()
                 // 本模块自己的枚举必须拿全量，「已隐藏」栏才有条目可以恢复。
-                if (isModuleCaller(Binder.getCallingUid(), getSystemContext())) return@intercept raw
+                if (isModuleCaller(callerUid, getSystemContext())) return@intercept raw
                 val blacklist = cachedRules?.shortcutBlacklist ?: emptySet()
                 if (blacklist.isEmpty()) return@intercept raw
-                filterShortcuts(raw, getListMethod, sliceConstructor, blacklist, "LauncherApps")
+                filterShortcuts(raw, getListMethod, sliceConstructor, blacklist, "LauncherApps", callerUid)
             }
             log(Log.INFO, TAG, "Successfully hooked LauncherAppsService getShortcuts")
             true
@@ -782,14 +786,26 @@ class MainHook : XposedModule() {
         getListMethod: Method,
         sliceConstructor: Constructor<*>,
         blacklist: Set<String>,
-        sourceTag: String
+        sourceTag: String,
+        callerUid: Int = -1
     ): Any {
         return runCatching {
             @Suppress("UNCHECKED_CAST")
             val original = getListMethod.invoke(rawSlice) as? List<ShortcutInfo> ?: return rawSlice
             if (original.isEmpty()) return rawSlice
+            // 应用通过 ShortcutManager 查自己的快捷方式也走这里。若把这类自查结果也过滤掉，
+            // 应用会误以为没注册成功而反复添加，所以调用方 UID 属于条目自身包时跳过过滤。
+            val callerPackages = getSystemContext()?.let { ctx ->
+                val token = Binder.clearCallingIdentity()
+                try {
+                    if (callerUid >= 0) ctx.packageManager.getPackagesForUid(callerUid)?.toSet() else null
+                } finally {
+                    Binder.restoreCallingIdentity(token)
+                }
+            } ?: emptySet<String>()
             val filtered = original.filterNot { info ->
                 val pkg = info.`package` ?: return@filterNot false
+                if (pkg in callerPackages) return@filterNot false
                 val key = "$pkg/shortcut.${info.id}"
                 blacklist.contains(key) || blacklist.contains(pkg)
             }
