@@ -20,6 +20,7 @@ import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewTreeObserver
 import android.view.animation.DecelerateInterpolator
 import android.view.animation.OvershootInterpolator
 import android.view.inputmethod.InputMethodManager
@@ -119,6 +120,7 @@ abstract class ManageListActivity : AppCompatActivity() {
     private lateinit var etSearch: EditText
     private lateinit var layoutExtra: FrameLayout
     private lateinit var segment: View
+    private lateinit var segmentThumb: View
     private lateinit var tvTabVisible: TextView
     private lateinit var tvTabHidden: TextView
     private lateinit var tvHint: TextView
@@ -169,22 +171,19 @@ abstract class ManageListActivity : AppCompatActivity() {
     // ───────── 生命周期 ─────────
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        setupHyperEdgeToEdge()
         setContentView(R.layout.activity_manage)
-
-        ViewCompat.setOnApplyWindowInsetsListener(findViewById(android.R.id.content)) { view, insets ->
-            val systemBars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
-            view.setPadding(0, systemBars.top, 0, systemBars.bottom)
-            insets
-        }
 
         textPaint.textSize = 13f * resources.displayMetrics.density
         textPaint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
 
+        val manageRoot = findViewById<View>(R.id.manageRoot)
         headerBar = findViewById(R.id.headerBar)
         searchBox = findViewById(R.id.searchBox)
         etSearch = findViewById(R.id.etSearch)
         layoutExtra = findViewById(R.id.layoutExtra)
         segment = findViewById(R.id.segment)
+        segmentThumb = findViewById(R.id.segmentThumb)
         tvTabVisible = findViewById(R.id.tvTabVisible)
         tvTabHidden = findViewById(R.id.tvTabHidden)
         tvHint = findViewById(R.id.tvHint)
@@ -194,6 +193,37 @@ abstract class ManageListActivity : AppCompatActivity() {
         tvEmpty = findViewById(R.id.tvEmpty)
         undoBar = findViewById(R.id.undoBar)
         tvUndoMsg = findViewById(R.id.tvUndoMsg)
+
+        ViewCompat.setOnApplyWindowInsetsListener(manageRoot) { view, insets ->
+            val bars = insets.hyperSystemAndCutoutInsets()
+            val imeBottom = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom
+            val bottomInset = maxOf(bars.bottom, imeBottom)
+            view.setPadding(bars.left, bars.top, bars.right, 0)
+            recyclerView.setPadding(
+                recyclerView.paddingLeft,
+                recyclerView.paddingTop,
+                recyclerView.paddingRight,
+                dp(24) + bottomInset
+            )
+            val undoLp = undoBar.layoutParams as ViewGroup.MarginLayoutParams
+            undoLp.bottomMargin = dp(28) + bottomInset
+            undoBar.layoutParams = undoLp
+            tvEmpty.setPadding(0, 0, 0, imeBottom)
+            insets
+        }
+        segment.viewTreeObserver.addOnPreDrawListener(object : ViewTreeObserver.OnPreDrawListener {
+            override fun onPreDraw(): Boolean {
+                if (segment.width <= 0) return true
+                segment.viewTreeObserver.removeOnPreDrawListener(this)
+                return !syncSegmentThumb(animate = false)
+            }
+        })
+        segment.addOnLayoutChangeListener { _, left, _, right, _, oldLeft, _, oldRight, _ ->
+            val oldWidth = oldRight - oldLeft
+            if (oldWidth > 0 && right - left != oldWidth) {
+                segment.post { syncSegmentThumb(animate = false) }
+            }
+        }
 
         findViewById<TextView>(R.id.tvTitle).text = screenTitle
         findViewById<View>(R.id.btnBack).setOnClickListener { finish() }
@@ -546,16 +576,44 @@ abstract class ManageListActivity : AppCompatActivity() {
     }
 
     private fun styleTab(tv: TextView, selected: Boolean) {
-        tv.setBackgroundResource(if (selected) R.drawable.bg_segment_thumb else 0)
         tv.setTextColor(
             ContextCompat.getColor(this, if (selected) R.color.hyper_text_primary else R.color.hyper_text_secondary)
         )
         tv.typeface = if (selected) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
     }
 
+    private fun syncSegmentThumb(animate: Boolean): Boolean {
+        val innerWidth = segment.width - segment.paddingStart - segment.paddingEnd
+        if (innerWidth <= 0) return false
+        val thumbWidth = innerWidth / 2
+        val resized = segmentThumb.layoutParams.width != thumbWidth
+        if (resized) {
+            segmentThumb.layoutParams = segmentThumb.layoutParams.apply { width = thumbWidth }
+        }
+        val isRtl = segment.layoutDirection == View.LAYOUT_DIRECTION_RTL
+        val targetX = if (tab == TAB_VISIBLE) {
+            0f
+        } else {
+            if (isRtl) -thumbWidth.toFloat() else thumbWidth.toFloat()
+        }
+        segmentThumb.animate().cancel()
+        if (animate) {
+            segmentThumb.animate()
+                .translationX(targetX)
+                .setDuration(220L)
+                .setInterpolator(HYPER_EASE_OUT)
+                .start()
+        } else {
+            segmentThumb.translationX = targetX
+        }
+        return resized
+    }
+
     private fun selectTab(newTab: Int) {
         if (tab == newTab) return
         tab = newTab
+        segment.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+        syncSegmentThumb(animate = true)
         refreshRows()
         recyclerView.scrollToPosition(0)
     }
@@ -672,9 +730,16 @@ abstract class ManageListActivity : AppCompatActivity() {
         searchOpen = true
         searchBackCallback.isEnabled = true
         headerBar.visibility = View.GONE
+        searchBox.animate().cancel()
         searchBox.alpha = 0f
+        searchBox.scaleX = 0.96f
         searchBox.visibility = View.VISIBLE
-        searchBox.animate().alpha(1f).setDuration(140L).start()
+        searchBox.animate()
+            .alpha(1f)
+            .scaleX(1f)
+            .setDuration(160L)
+            .setInterpolator(HYPER_EASE_OUT)
+            .start()
         query = ""
         refreshRows()
         restoreAnchors(preSearchAnchors, true)
@@ -692,7 +757,14 @@ abstract class ManageListActivity : AppCompatActivity() {
         etSearch.setText("")
         getSystemService(InputMethodManager::class.java)?.hideSoftInputFromWindow(etSearch.windowToken, 0)
         searchBox.visibility = View.GONE
+        headerBar.animate().cancel()
+        headerBar.alpha = 0f
         headerBar.visibility = View.VISIBLE
+        headerBar.animate()
+            .alpha(1f)
+            .setDuration(140L)
+            .setInterpolator(HYPER_EASE_OUT)
+            .start()
         refreshRows()
 
         if (hasScrolledInSearch) {

@@ -5,10 +5,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.ComponentName
 import android.content.Context
-import android.widget.EditText
-import android.widget.FrameLayout
 import android.widget.Toast
-import androidx.appcompat.app.AlertDialog
 
 /** 快照相关的通用操作,列表页和详情页共用 */
 object TileBackupActions {
@@ -81,23 +78,14 @@ object TileBackupActions {
     fun inputDialog(activity: Activity, title: Int, initial: String, hint: Int? = null,
                     multiLine: Boolean = false, positive: Int = android.R.string.ok,
                     onOk: (String) -> Unit) {
-        val et = EditText(activity).apply {
-            setText(initial)
-            setSelection(initial.length)
-            if (hint != null) setHint(hint)
-            if (multiLine) minLines = 3 else setSingleLine(true)
-        }
-        val pad = (20 * activity.resources.displayMetrics.density).toInt()
-        val container = FrameLayout(activity).apply {
-            setPadding(pad, pad / 2, pad, 0)
-            addView(et)
-        }
-        AlertDialog.Builder(activity)
-            .setTitle(title)
-            .setView(container)
-            .setPositiveButton(positive) { _, _ -> onOk(et.text.toString().trim()) }
-            .setNegativeButton(android.R.string.cancel, null)
-            .show()
+        activity.showHyperInputSheet(
+            title = activity.getString(title),
+            initial = initial,
+            hint = hint?.let { activity.getString(it) },
+            multiLine = multiLine,
+            positiveText = activity.getString(positive),
+            onConfirm = onOk
+        )
     }
 
     fun rename(activity: Activity, item: TileBackupItem, onDone: () -> Unit) {
@@ -111,14 +99,15 @@ object TileBackupActions {
     }
 
     fun confirmDelete(activity: Activity, item: TileBackupItem, onDone: () -> Unit) {
-        AlertDialog.Builder(activity)
-            .setMessage(activity.getString(R.string.dialog_delete_snapshot, item.name))
-            .setPositiveButton(R.string.action_delete) { _, _ ->
-                TileBackupStore.deleteBackup(activity, item.id)
-                Toast.makeText(activity, R.string.toast_snapshot_deleted, Toast.LENGTH_SHORT).show()
-                onDone()
-            }
-            .setNegativeButton(android.R.string.cancel, null)
-            .show()
+        activity.showHyperConfirmSheet(
+            title = activity.getString(R.string.action_delete),
+            message = activity.getString(R.string.dialog_delete_snapshot, item.name),
+            positiveText = activity.getString(R.string.action_delete),
+            destructive = true
+        ) {
+            TileBackupStore.deleteBackup(activity, item.id)
+            Toast.makeText(activity, R.string.toast_snapshot_deleted, Toast.LENGTH_SHORT).show()
+            onDone()
+        }
     }
 }

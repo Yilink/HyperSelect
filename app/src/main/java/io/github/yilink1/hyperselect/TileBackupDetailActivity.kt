@@ -4,14 +4,15 @@ import android.os.Bundle
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
-import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
-import androidx.appcompat.widget.PopupMenu
 import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -24,10 +25,25 @@ class TileBackupDetailActivity : AppCompatActivity() {
     }
 
     private var item: TileBackupItem? = null
+    private var navBottomInset = 0
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        setupHyperEdgeToEdge()
         setContentView(R.layout.activity_tile_backup_detail)
+
+        val root = findViewById<View>(R.id.detailRoot)
+        val btnRestore = findViewById<TextView>(R.id.btnRestore)
+        btnRestore.attachHyperPressEffect(0.975f)
+
+        ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
+            val bars = insets.hyperSystemAndCutoutInsets()
+            navBottomInset = bars.bottom
+            view.setPadding(bars.left, bars.top, bars.right, 0)
+            applyBottomInsets()
+            insets
+        }
+
         findViewById<ImageView>(R.id.btnBack).setOnClickListener { finish() }
 
         val id = intent.getStringExtra(EXTRA_ID)
@@ -39,6 +55,20 @@ class TileBackupDetailActivity : AppCompatActivity() {
         else more.setOnClickListener { showMenu(it) }
 
         bind()
+    }
+
+    private fun applyBottomInsets() {
+        val btnRestore = findViewById<View>(R.id.btnRestore)
+        val detailScroll = findViewById<ScrollView>(R.id.detailScroll)
+        val lp = btnRestore.layoutParams as ViewGroup.MarginLayoutParams
+        lp.bottomMargin = dp(16) + navBottomInset
+        btnRestore.layoutParams = lp
+        detailScroll.setPadding(
+            detailScroll.paddingLeft,
+            detailScroll.paddingTop,
+            detailScroll.paddingRight,
+            if (btnRestore.visibility == View.VISIBLE) 0 else navBottomInset
+        )
     }
 
     private fun bind() {
@@ -72,15 +102,16 @@ class TileBackupDetailActivity : AppCompatActivity() {
             title.visibility = View.GONE
             group.visibility = View.GONE
             restore.visibility = if (snapshot != null && TileSettings.hasTiles(snapshot.tiles)) View.VISIBLE else View.GONE
+            applyBottomInsets()
             restore.setOnClickListener {
                 if (snapshot != null) {
-                    AlertDialog.Builder(this)
-                        .setMessage(R.string.tile_restore_without_preview)
-                        .setNegativeButton(android.R.string.cancel, null)
-                        .setPositiveButton(R.string.action_restore_layout) { _, _ ->
-                            if (TileBackupActions.apply(this, snapshot)) bind()
-                        }
-                        .show()
+                    showHyperConfirmSheet(
+                        title = getString(R.string.action_restore_layout),
+                        message = getString(R.string.tile_restore_without_preview),
+                        positiveText = getString(R.string.action_restore_layout)
+                    ) {
+                        if (TileBackupActions.apply(this, snapshot)) bind()
+                    }
                 }
             }
             return
@@ -100,12 +131,11 @@ class TileBackupDetailActivity : AppCompatActivity() {
         title.visibility = View.VISIBLE
         group.visibility = View.VISIBLE
         restore.visibility = if (diff.isSame || !TileSettings.hasTiles(snapshot.tiles)) View.GONE else View.VISIBLE
+        applyBottomInsets()
         restore.setOnClickListener {
             if (TileBackupActions.apply(this, snapshot)) bind()
         }
     }
-
-    private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
     private fun diffRow(key: String, value: String, index: Int, total: Int): View {
         val row = LinearLayout(this).apply {
@@ -147,18 +177,19 @@ class TileBackupDetailActivity : AppCompatActivity() {
 
     private fun showMenu(anchor: View) {
         val snapshot = item ?: return
-        PopupMenu(this, anchor).apply {
-            menu.add(0, 1, 0, R.string.action_rename)
-            menu.add(0, 2, 1, R.string.action_copy)
-            menu.add(0, 3, 2, R.string.action_delete)
-            setOnMenuItemClickListener {
-                when (it.itemId) {
-                    1 -> TileBackupActions.rename(this@TileBackupDetailActivity, snapshot) { bind() }
-                    2 -> TileBackupActions.copy(this@TileBackupDetailActivity, snapshot)
-                    3 -> TileBackupActions.confirmDelete(this@TileBackupDetailActivity, snapshot) { finish() }
+        showPopupMenuItems(
+            anchor,
+            listOf(
+                PopupMenuItem(getString(R.string.action_rename)) {
+                    TileBackupActions.rename(this, snapshot) { bind() }
+                },
+                PopupMenuItem(getString(R.string.action_copy)) {
+                    TileBackupActions.copy(this, snapshot)
+                },
+                PopupMenuItem(getString(R.string.action_delete)) {
+                    TileBackupActions.confirmDelete(this, snapshot) { finish() }
                 }
-                true
-            }
-        }.show()
+            )
+        )
     }
 }

@@ -14,6 +14,7 @@
     <color name="hyper_menu_bg">#2C2C2E</color>
     <color name="hyper_success">#30D158</color>
     <color name="hyper_warning">#FF9F0A</color>
+    <color name="hyper_danger">#FF453A</color>
     <color name="hyper_intro_btn_bg">#1A6FD8</color>
 
     <color name="hyper_segment_track">#1C1C1E</color>

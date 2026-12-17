@@ -1,6 +1,8 @@
 package io.github.yilink1.hyperselect
 
+import android.annotation.SuppressLint
 import android.view.LayoutInflater
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
@@ -17,7 +19,7 @@ class TileBackupAdapter(
     private var backups: MutableList<TileBackupItem>,
     private val onOpenCurrent: () -> Unit,
     private val onOpen: (TileBackupItem) -> Unit,
-    private val onLongPress: (TileBackupItem, View) -> Unit
+    private val onLongPress: (TileBackupItem, View, Float) -> Unit
 ) : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
 
     companion object {
@@ -90,7 +92,17 @@ class TileBackupAdapter(
             )
             holder.divider.visibility = if (first) View.GONE else View.VISIBLE
             holder.row.setOnClickListener { onOpen(item) }
-            holder.row.setOnLongClickListener { onLongPress(item, it); true }
+            @SuppressLint("ClickableViewAccessibility")
+            holder.row.setOnTouchListener { _, event ->
+                if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+                    holder.lastTouchX = event.x
+                }
+                false
+            }
+            holder.row.setOnLongClickListener {
+                onLongPress(item, it, holder.lastTouchX)
+                true
+            }
         }
     }
 
@@ -107,5 +119,6 @@ class TileBackupAdapter(
         val tvTitle: TextView = view.findViewById(R.id.tvSnapshotTitle)
         val tvTag: TextView = view.findViewById(R.id.tvTagCurrent)
         val tvSubtitle: TextView = view.findViewById(R.id.tvSnapshotSubtitle)
+        var lastTouchX: Float = 0f
     }
 }

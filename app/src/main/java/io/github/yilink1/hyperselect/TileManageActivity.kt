@@ -5,7 +5,6 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ResolveInfo
 import android.widget.Toast
-import androidx.appcompat.app.AlertDialog
 
 /** 磁贴管理：搜索、一键添加至控制中心与收纳快捷设置磁贴。 */
 class TileManageActivity : ManageListActivity() {
@@ -138,23 +137,21 @@ class TileManageActivity : ManageListActivity() {
             append(item.componentName)
         }
 
-        AlertDialog.Builder(this)
-            .setTitle(item.label)
-            .setMessage(desc)
-            .setIcon(item.icon)
-            .setPositiveButton(R.string.action_launch_app) { _, _ ->
-                val launchIntent = packageManager.getLaunchIntentForPackage(item.packageName)
-                if (launchIntent != null) {
-                    startActivity(launchIntent)
-                } else {
-                    Toast.makeText(this, R.string.empty_no_apps_available_tile, Toast.LENGTH_SHORT).show()
-                }
+        showHyperConfirmSheet(
+            title = item.label,
+            message = desc,
+            icon = item.icon,
+            positiveText = getString(R.string.action_launch_app),
+            secondaryActionText = toggleActionTitle,
+            onSecondaryAction = { onToggleTileQs(item) }
+        ) {
+            val launchIntent = packageManager.getLaunchIntentForPackage(item.packageName)
+            if (launchIntent != null) {
+                startActivity(launchIntent)
+            } else {
+                Toast.makeText(this, R.string.empty_no_apps_available_tile, Toast.LENGTH_SHORT).show()
             }
-            .setNeutralButton(toggleActionTitle) { _, _ ->
-                onToggleTileQs(item)
-            }
-            .setNegativeButton(android.R.string.cancel, null)
-            .show()
+        }
     }
 
     override fun blacklistOf(config: RuleConfig): Set<String> = config.tileBlacklist

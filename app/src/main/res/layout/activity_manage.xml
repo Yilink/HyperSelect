@@ -2,6 +2,7 @@
 <!-- 三个管理页（文本选择 / 系统分享 / 打开方式）共用的统一布局 -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/manageRoot"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@color/hyper_bg"
@@ -131,35 +132,51 @@
         android:layout_marginBottom="6dp"
         android:visibility="gone" />
 
-    <!-- 顶部双导航分栏：显示 / 隐藏（带计数） -->
-    <LinearLayout
+    <!-- 顶部双导航分栏：显示 / 隐藏（独立滑块平移过渡） -->
+    <FrameLayout
         android:id="@+id/segment"
         android:layout_width="match_parent"
         android:layout_height="38dp"
         android:layout_marginHorizontal="12dp"
         android:layout_marginBottom="6dp"
         android:background="@drawable/bg_segment_track"
-        android:orientation="horizontal"
+        android:clipChildren="false"
+        android:clipToPadding="false"
         android:padding="3dp">
 
-        <TextView
-            android:id="@+id/tvTabVisible"
+        <View
+            android:id="@+id/segmentThumb"
             android:layout_width="0dp"
             android:layout_height="match_parent"
-            android:layout_weight="1"
-            android:gravity="center"
-            android:text="@string/tab_visible"
-            android:textSize="14sp" />
+            android:layout_gravity="start"
+            android:background="@drawable/bg_segment_thumb"
+            android:elevation="1dp" />
 
-        <TextView
-            android:id="@+id/tvTabHidden"
-            android:layout_width="0dp"
+        <LinearLayout
+            android:layout_width="match_parent"
             android:layout_height="match_parent"
-            android:layout_weight="1"
-            android:gravity="center"
-            android:text="@string/tab_hidden"
-            android:textSize="14sp" />
-    </LinearLayout>
+            android:elevation="2dp"
+            android:orientation="horizontal">
+
+            <TextView
+                android:id="@+id/tvTabVisible"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
+                android:gravity="center"
+                android:text="@string/tab_visible"
+                android:textSize="14sp" />
+
+            <TextView
+                android:id="@+id/tvTabHidden"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
+                android:gravity="center"
+                android:text="@string/tab_hidden"
+                android:textSize="14sp" />
+        </LinearLayout>
+    </FrameLayout>
 
     <!-- 操作提示 -->
     <TextView
@@ -183,7 +200,6 @@
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:clipToPadding="false"
-            android:overScrollMode="never"
             android:paddingTop="2dp"
             android:paddingBottom="24dp" />
 

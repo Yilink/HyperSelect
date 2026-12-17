@@ -5,10 +5,9 @@ import android.os.Bundle
 import android.view.View
 import android.widget.ImageView
 import android.widget.Toast
-import androidx.appcompat.app.AppCompatActivity
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.appcompat.app.AlertDialog
-import androidx.appcompat.widget.PopupMenu
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.view.ViewCompat
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import java.text.SimpleDateFormat
@@ -18,7 +17,6 @@ import java.util.Locale
 class TileBackupActivity : AppCompatActivity() {
 
     private lateinit var adapter: TileBackupAdapter
-
 
     private val exportFileLauncher = registerForActivityResult(
         ActivityResultContracts.CreateDocument("application/json")
@@ -66,22 +64,38 @@ class TileBackupActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        setupHyperEdgeToEdge()
         setContentView(R.layout.activity_tile_backup)
+
+        val root = findViewById<View>(R.id.backupRoot)
+        val rvBackups = findViewById<RecyclerView>(R.id.rvBackups)
+
+        ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
+            val bars = insets.hyperSystemAndCutoutInsets()
+            view.setPadding(bars.left, bars.top, bars.right, 0)
+            rvBackups.setPadding(
+                rvBackups.paddingLeft,
+                rvBackups.paddingTop,
+                rvBackups.paddingRight,
+                dp(24) + bars.bottom
+            )
+            insets
+        }
 
         findViewById<ImageView>(R.id.btnBack).setOnClickListener { finish() }
         findViewById<ImageView>(R.id.btnAdd).setOnClickListener { showSaveDialog() }
         findViewById<ImageView>(R.id.btnMore).setOnClickListener { v ->
-            PopupMenu(this, v).apply {
-                menu.add(0, 1, 0, R.string.action_import)
-                menu.add(0, 2, 1, R.string.action_export)
-                setOnMenuItemClickListener {
-                    when (it.itemId) {
-                        1 -> importFileLauncher.launch(arrayOf("application/json", "text/*", "*/*"))
-                        2 -> exportAllSnapshots()
+            showPopupMenu(
+                v,
+                listOf(
+                    Pair(getString(R.string.action_import)) {
+                        importFileLauncher.launch(arrayOf("application/json", "text/*", "*/*"))
+                    },
+                    Pair(getString(R.string.action_export)) {
+                        exportAllSnapshots()
                     }
-                    true
-                }
-            }.show()
+                )
+            )
         }
 
         adapter = TileBackupAdapter(
@@ -90,9 +104,9 @@ class TileBackupActivity : AppCompatActivity() {
             backups = TileBackupStore.loadBackups(this),
             onOpenCurrent = { openDetail(null) },
             onOpen = { openDetail(it.id) },
-            onLongPress = { item, v -> showItemMenu(item, v) }
+            onLongPress = { item, v, touchX -> showItemMenu(item, v, touchX) }
         )
-        findViewById<RecyclerView>(R.id.rvBackups).apply {
+        rvBackups.apply {
             layoutManager = LinearLayoutManager(this@TileBackupActivity)
             adapter = this@TileBackupActivity.adapter
         }
@@ -114,20 +128,22 @@ class TileBackupActivity : AppCompatActivity() {
         })
     }
 
-    private fun showItemMenu(item: TileBackupItem, anchor: View) {
-        PopupMenu(this, anchor).apply {
-            menu.add(0, 1, 0, R.string.action_rename)
-            menu.add(0, 2, 1, R.string.action_copy)
-            menu.add(0, 3, 2, R.string.action_delete)
-            setOnMenuItemClickListener {
-                when (it.itemId) {
-                    1 -> TileBackupActions.rename(this@TileBackupActivity, item) { refresh() }
-                    2 -> TileBackupActions.copy(this@TileBackupActivity, item)
-                    3 -> TileBackupActions.confirmDelete(this@TileBackupActivity, item) { refresh() }
+    private fun showItemMenu(item: TileBackupItem, anchor: View, touchX: Float) {
+        showPopupMenuItems(
+            anchor,
+            listOf(
+                PopupMenuItem(getString(R.string.action_rename)) {
+                    TileBackupActions.rename(this, item) { refresh() }
+                },
+                PopupMenuItem(getString(R.string.action_copy)) {
+                    TileBackupActions.copy(this, item)
+                },
+                PopupMenuItem(getString(R.string.action_delete)) {
+                    TileBackupActions.confirmDelete(this, item) { refresh() }
                 }
-                true
-            }
-        }.show()
+            ),
+            touchX = touchX
+        )
     }
 
     private fun defaultSnapshotName() =

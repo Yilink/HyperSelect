@@ -1,39 +1,37 @@
 package io.github.yilink1.hyperselect
 
 import android.content.Intent
-import android.graphics.Color
-import android.graphics.drawable.ColorDrawable
 import android.net.Uri
 import android.os.Bundle
-import android.view.Gravity
-import android.view.MenuItem
 import android.view.View
-import android.view.ViewGroup
 import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
-import androidx.appcompat.widget.Toolbar
 import androidx.core.view.ViewCompat
-import androidx.core.view.WindowInsetsCompat
 
 class AboutActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        setupHyperEdgeToEdge()
         setContentView(R.layout.activity_about)
 
-        ViewCompat.setOnApplyWindowInsetsListener(findViewById(android.R.id.content)) { view, insets ->
-            val systemBars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
-            view.setPadding(0, systemBars.top, 0, systemBars.bottom)
+        val root = findViewById<View>(R.id.aboutRoot)
+        val aboutScroll = findViewById<View>(R.id.aboutScroll)
+
+        ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
+            val bars = insets.hyperSystemAndCutoutInsets()
+            view.setPadding(bars.left, bars.top, bars.right, 0)
+            aboutScroll.setPadding(
+                aboutScroll.paddingLeft,
+                aboutScroll.paddingTop,
+                aboutScroll.paddingRight,
+                bars.bottom
+            )
             insets
         }
 
-        val toolbar: Toolbar = findViewById(R.id.toolbarAbout)
-        setSupportActionBar(toolbar)
-        supportActionBar?.apply {
-            setDisplayHomeAsUpEnabled(true)
-            title = getString(R.string.title_about)
-        }
+        findViewById<View>(R.id.btnBack).setOnClickListener { finish() }
 
         val tvVersion: TextView = findViewById(R.id.tvAboutVersion)
         val defaultVersionText = try {
@@ -111,35 +109,32 @@ class AboutActivity : AppCompatActivity() {
             }
         }
 
-        findViewById<View>(R.id.btnAboutHelp).setOnClickListener {
-            showHelpDialog()
+        findViewById<View>(R.id.btnAboutHelp).apply {
+            attachHyperPressEffect(0.985f)
+            setOnClickListener { showHelpDialog() }
         }
 
-        findViewById<View>(R.id.btnAboutTelegram).setOnClickListener {
-            val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://t.me/HyperSelect_dev"))
-            try {
-                startActivity(intent)
-            } catch (_: Exception) {
+        findViewById<View>(R.id.btnAboutTelegram).apply {
+            attachHyperPressEffect(0.985f)
+            setOnClickListener {
+                val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://t.me/HyperSelect_dev"))
+                try {
+                    startActivity(intent)
+                } catch (_: Exception) {
+                }
             }
         }
 
-        findViewById<View>(R.id.btnAboutGithub).setOnClickListener {
-            val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/Yilink/HyperSelect"))
-            try {
-                startActivity(intent)
-            } catch (_: Exception) {
+        findViewById<View>(R.id.btnAboutGithub).apply {
+            attachHyperPressEffect(0.985f)
+            setOnClickListener {
+                val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/Yilink/HyperSelect"))
+                try {
+                    startActivity(intent)
+                } catch (_: Exception) {
+                }
             }
         }
-    }
-
-
-
-    override fun onOptionsItemSelected(item: MenuItem): Boolean {
-        if (item.itemId == android.R.id.home) {
-            finish()
-            return true
-        }
-        return super.onOptionsItemSelected(item)
     }
 
     private fun showHelpDialog() {
@@ -148,24 +143,11 @@ class AboutActivity : AppCompatActivity() {
             .setView(dialogView)
             .create()
 
-        dialogView.findViewById<View>(R.id.btnHelpConfirm).setOnClickListener {
-            dialog.dismiss()
+        dialogView.findViewById<View>(R.id.btnHelpConfirm).apply {
+            attachHyperPressEffect(0.975f)
+            setOnClickListener { dialog.dismiss() }
         }
 
-        dialog.show()
-
-        dialog.window?.let { window ->
-            window.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
-            window.setDimAmount(0.45f)
-            window.setGravity(Gravity.BOTTOM)
-            window.setWindowAnimations(android.R.style.Animation_InputMethod)
-            val marginH = (16f * resources.displayMetrics.density).toInt()
-            val marginV = (16f * resources.displayMetrics.density).toInt()
-            val displayWidth = resources.displayMetrics.widthPixels
-            window.setLayout(displayWidth - marginH * 2, ViewGroup.LayoutParams.WRAP_CONTENT)
-            val lp = window.attributes
-            lp.y = marginV
-            window.attributes = lp
-        }
+        showHyperSheet(dialog)
     }
 }

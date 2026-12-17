@@ -18,7 +18,6 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
-import androidx.core.view.WindowInsetsCompat
 import androidx.recyclerview.widget.RecyclerView
 import androidx.viewpager2.widget.ViewPager2
 
@@ -62,6 +61,7 @@ class IntroActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        setupHyperEdgeToEdge()
         setContentView(R.layout.activity_intro)
 
         // 初始直接判断开机后模块是否生效，生效则 0ms 呈现对勾，无需假装检测
@@ -71,8 +71,8 @@ class IntroActivity : AppCompatActivity() {
 
         // Handle edge-to-edge window insets
         ViewCompat.setOnApplyWindowInsetsListener(findViewById(R.id.introRoot)) { view, insets ->
-            val systemBars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
-            view.setPadding(0, systemBars.top, 0, systemBars.bottom)
+            val bars = insets.hyperSystemAndCutoutInsets()
+            view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
             insets
         }
 

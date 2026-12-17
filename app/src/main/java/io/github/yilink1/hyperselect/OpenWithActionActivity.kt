@@ -5,7 +5,6 @@ import android.content.pm.PackageManager
 import android.content.pm.ResolveInfo
 import android.net.Uri
 import android.widget.Toast
-import androidx.appcompat.app.AlertDialog
 import androidx.core.content.FileProvider
 import java.io.File
 
@@ -86,66 +85,62 @@ class OpenWithActionActivity : ManageListActivity() {
         listOf(Pair(getString(R.string.action_test_effect), { showTestDialog() }))
 
     private fun showTestDialog() {
-        val options = arrayOf(
+        val options = listOf(
             getString(R.string.test_open_web),
             getString(R.string.test_open_text),
             getString(R.string.test_open_link),
             getString(R.string.test_open_video)
         )
-        AlertDialog.Builder(this)
-            .setTitle(R.string.test_open_dialog_title)
-            .setItems(options) { _, which ->
-                runCatching {
-                    val testIntent = when (which) {
-                        0 -> {
-                            val testFile = File(cacheDir, "hyper_test.html").apply {
-                                val title = getString(R.string.test_open_html_title)
-                                val body = getString(R.string.test_open_html_body)
-                                writeText("<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>HyperSelect</title></head><body><h3>$title</h3><p>$body</p></body></html>")
-                            }
-                            val fileUri = FileProvider.getUriForFile(this, "${packageName}.fileprovider", testFile)
-                            Intent(Intent.ACTION_VIEW).apply {
-                                setDataAndType(fileUri, "text/html")
-                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                            }
+        showHyperOptionSheet(getString(R.string.test_open_dialog_title), options) { which ->
+            runCatching {
+                val testIntent = when (which) {
+                    0 -> {
+                        val testFile = File(cacheDir, "hyper_test.html").apply {
+                            val title = getString(R.string.test_open_html_title)
+                            val body = getString(R.string.test_open_html_body)
+                            writeText("<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>HyperSelect</title></head><body><h3>$title</h3><p>$body</p></body></html>")
                         }
-                        1 -> {
-                            val testFile = File(cacheDir, "hyper_test.txt").apply {
-                                writeText(getString(R.string.test_open_text_content))
-                            }
-                            val fileUri = FileProvider.getUriForFile(this, "${packageName}.fileprovider", testFile)
-                            Intent(Intent.ACTION_VIEW).apply {
-                                setDataAndType(fileUri, "text/plain")
-                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                            }
-                        }
-                        2 -> {
-                            Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com"))
-                        }
-                        else -> {
-                            val testFile = File(cacheDir, "hyper_test.mp4").apply {
-                                if (!exists()) createNewFile()
-                            }
-                            val fileUri = FileProvider.getUriForFile(this, "${packageName}.fileprovider", testFile)
-                            Intent(Intent.ACTION_VIEW).apply {
-                                setDataAndType(fileUri, "video/mp4")
-                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                            }
+                        val fileUri = FileProvider.getUriForFile(this, "${packageName}.fileprovider", testFile)
+                        Intent(Intent.ACTION_VIEW).apply {
+                            setDataAndType(fileUri, "text/html")
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                         }
                     }
-                    val chooserTitle = when (which) {
-                        0 -> getString(R.string.test_open_action_web)
-                        1 -> getString(R.string.test_open_action_text)
-                        2 -> getString(R.string.test_open_action_link)
-                        else -> getString(R.string.test_open_action_video)
+                    1 -> {
+                        val testFile = File(cacheDir, "hyper_test.txt").apply {
+                            writeText(getString(R.string.test_open_text_content))
+                        }
+                        val fileUri = FileProvider.getUriForFile(this, "${packageName}.fileprovider", testFile)
+                        Intent(Intent.ACTION_VIEW).apply {
+                            setDataAndType(fileUri, "text/plain")
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
                     }
-                    val chooser = Intent.createChooser(testIntent, chooserTitle)
-                    startActivity(chooser)
-                }.onFailure { e ->
-                    Toast.makeText(this, getString(R.string.test_open_failed, e.message ?: ""), Toast.LENGTH_SHORT).show()
+                    2 -> {
+                        Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com"))
+                    }
+                    else -> {
+                        val testFile = File(cacheDir, "hyper_test.mp4").apply {
+                            if (!exists()) createNewFile()
+                        }
+                        val fileUri = FileProvider.getUriForFile(this, "${packageName}.fileprovider", testFile)
+                        Intent(Intent.ACTION_VIEW).apply {
+                            setDataAndType(fileUri, "video/mp4")
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
+                    }
                 }
+                val chooserTitle = when (which) {
+                    0 -> getString(R.string.test_open_action_web)
+                    1 -> getString(R.string.test_open_action_text)
+                    2 -> getString(R.string.test_open_action_link)
+                    else -> getString(R.string.test_open_action_video)
+                }
+                val chooser = Intent.createChooser(testIntent, chooserTitle)
+                startActivity(chooser)
+            }.onFailure { e ->
+                Toast.makeText(this, getString(R.string.test_open_failed, e.message ?: ""), Toast.LENGTH_SHORT).show()
             }
-            .setNegativeButton(R.string.action_cancel, null)
-            .show()
+        }
     }
 }

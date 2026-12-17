@@ -4,7 +4,6 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ResolveInfo
 import android.widget.Toast
-import androidx.appcompat.app.AlertDialog
 import androidx.core.content.FileProvider
 import java.io.File
 
@@ -46,32 +45,32 @@ class ShareActionActivity : ManageListActivity() {
         listOf(Pair(getString(R.string.action_test_effect), { showTestDialog() }))
 
     private fun showTestDialog() {
-        val options = arrayOf(getString(R.string.test_share_plain_text), getString(R.string.test_share_file))
-        AlertDialog.Builder(this)
-            .setTitle(R.string.test_share_dialog_title)
-            .setItems(options) { _, which ->
-                runCatching {
-                    val sendIntent = if (which == 0) {
-                        Intent(Intent.ACTION_SEND).apply {
-                            type = "text/plain"
-                            putExtra(Intent.EXTRA_TEXT, getString(R.string.test_share_text_content))
-                        }
-                    } else {
-                        val testFile = File(cacheDir, "hyper_share_test.txt").apply {
-                            writeText(getString(R.string.test_share_file_content))
-                        }
-                        val fileUri = FileProvider.getUriForFile(this, "${packageName}.fileprovider", testFile)
-                        Intent(Intent.ACTION_SEND).apply {
-                            type = "text/plain"
-                            putExtra(Intent.EXTRA_STREAM, fileUri)
-                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                        }
+        val options = listOf(
+            getString(R.string.test_share_plain_text),
+            getString(R.string.test_share_file)
+        )
+        showHyperOptionSheet(getString(R.string.test_share_dialog_title), options) { which ->
+            runCatching {
+                val sendIntent = if (which == 0) {
+                    Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_TEXT, getString(R.string.test_share_text_content))
                     }
-                    startActivity(Intent.createChooser(sendIntent, getString(R.string.test_share_title)))
-                }.onFailure { e ->
-                    Toast.makeText(this, getString(R.string.test_share_failed, e.message ?: ""), Toast.LENGTH_SHORT).show()
+                } else {
+                    val testFile = File(cacheDir, "hyper_share_test.txt").apply {
+                        writeText(getString(R.string.test_share_file_content))
+                    }
+                    val fileUri = FileProvider.getUriForFile(this, "${packageName}.fileprovider", testFile)
+                    Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_STREAM, fileUri)
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
                 }
+                startActivity(Intent.createChooser(sendIntent, getString(R.string.test_share_title)))
+            }.onFailure { e ->
+                Toast.makeText(this, getString(R.string.test_share_failed, e.message ?: ""), Toast.LENGTH_SHORT).show()
             }
-            .show()
+        }
     }
 }

@@ -14,6 +14,7 @@
     <color name="hyper_menu_bg">#FFFFFF</color>
     <color name="hyper_success">#34C759</color>
     <color name="hyper_warning">#FF9500</color>
+    <color name="hyper_danger">#F23F3B</color>
     <color name="hyper_intro_btn_bg">#3482FF</color>
 
     <!-- 管理页专用中性色 -->
