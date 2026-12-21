@@ -113,6 +113,7 @@
     <string name="menu_hide_all">全部收纳</string>
     <string name="menu_restore_all">全部恢复</string>
     <string name="menu_hide_mishare">隐藏小米互传</string>
+    <string name="menu_hide_direct_share">隐藏推荐联系人</string>
     <string name="menu_instructions">使用说明</string>
     <string name="toast_no_apps_to_restore">没有需要恢复的应用</string>
     <string name="toast_no_apps_to_hide">没有需要收纳的应用</string>

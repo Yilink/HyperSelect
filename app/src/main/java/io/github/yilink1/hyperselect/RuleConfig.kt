@@ -14,6 +14,7 @@ data class RuleConfig(
     val openWithCustomOrder: List<String> = emptyList(),
     val tileBlacklist: Set<String> = emptySet(),
     val hideMiShare: Boolean = false,
+    val hideDirectShare: Boolean = false,
     val shortcutBlacklist: Set<String> = emptySet()
 ) {
     fun toJson(): String {
@@ -40,6 +41,7 @@ data class RuleConfig(
         shareCustomOrder.forEach { shareOrderArray.put(it) }
         root.put("shareOrder", shareOrderArray)
         root.put("hideMiShare", hideMiShare)
+        root.put("hideDirectShare", hideDirectShare)
 
         // 3. 打开方式
         val openWithArray = JSONArray()
@@ -78,6 +80,7 @@ data class RuleConfig(
             val openWithOrder = root.optJSONArray("openWithOrder") ?: JSONArray()
             val tileBlacklist = root.optJSONArray("tileBlacklist") ?: JSONArray()
             val hideMiShare = root.optBoolean("hideMiShare", false)
+            val hideDirectShare = root.optBoolean("hideDirectShare", false)
             val shortcutBlacklist = root.optJSONArray("shortcutBlacklist") ?: JSONArray()
 
             fun strings(array: JSONArray): List<String> = (0 until array.length()).mapNotNull {
@@ -96,6 +99,7 @@ data class RuleConfig(
                 openWithCustomOrder = strings(openWithOrder),
                 tileBlacklist = strings(tileBlacklist).toSet(),
                 hideMiShare = hideMiShare,
+                hideDirectShare = hideDirectShare,
                 shortcutBlacklist = strings(shortcutBlacklist).toSet()
             )
         }.getOrNull()
@@ -145,6 +149,7 @@ data class RuleConfig(
                 }
 
                 val hideMiShare = root.optBoolean("hideMiShare", false)
+                val hideDirectShare = root.optBoolean("hideDirectShare", false)
 
                 root.optJSONArray("shortcutBlacklist")?.let { arr ->
                     for (i in 0 until arr.length()) shortcutBlacklistSet.add(arr.getString(i))
@@ -161,6 +166,7 @@ data class RuleConfig(
                     openWithCustomOrder = openWithOrderList,
                     tileBlacklist = tileBlacklistSet,
                     hideMiShare = hideMiShare,
+                    hideDirectShare = hideDirectShare,
                     shortcutBlacklist = shortcutBlacklistSet
                 )
             }.getOrDefault(RuleConfig())

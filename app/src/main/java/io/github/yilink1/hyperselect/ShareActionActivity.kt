@@ -28,18 +28,80 @@ class ShareActionActivity : ManageListActivity() {
         config.copy(shareBlacklist = blacklist, shareCustomOrder = order)
 
     override fun extraMenuItems(): List<PopupMenuItem> {
-        val hideMiShare = RuleStore.load(this).hideMiShare
-        return listOf(
-            PopupMenuItem(
-                label = getString(R.string.menu_hide_mishare),
-                checked = hideMiShare
-            ) {
-                val current = RuleStore.load(this)
-                RuleStore.save(this, current.copy(hideMiShare = !current.hideMiShare))
-                contentResolver.notifyChange(ConfigProvider.CONTENT_URI, null)
-            }
-        )
+        val rules = RuleStore.load(this)
+        val region = detectShareSheetRegion()
+        val items = ArrayList<PopupMenuItem>(2)
+
+        if (region.showMiShare || rules.hideMiShare) {
+            items.add(
+                PopupMenuItem(
+                    label = getString(R.string.menu_hide_mishare),
+                    checked = rules.hideMiShare
+                ) {
+                    val current = RuleStore.load(this)
+                    RuleStore.save(this, current.copy(hideMiShare = !current.hideMiShare))
+                    contentResolver.notifyChange(ConfigProvider.CONTENT_URI, null)
+                }
+            )
+        }
+
+        if (region.showDirectShare || rules.hideDirectShare) {
+            items.add(
+                PopupMenuItem(
+                    label = getString(R.string.menu_hide_direct_share),
+                    checked = rules.hideDirectShare
+                ) {
+                    val current = RuleStore.load(this)
+                    RuleStore.save(this, current.copy(hideDirectShare = !current.hideDirectShare))
+                    contentResolver.notifyChange(ConfigProvider.CONTENT_URI, null)
+                }
+            )
+        }
+
+        return items
     }
+
+    private data class ShareSheetRegion(
+        val showMiShare: Boolean,
+        val showDirectShare: Boolean
+    )
+
+    /**
+     * 与 HyperOS intentresolver 内部规则保持一致：
+     * - 国行 ROM（IS_INTERNATIONAL_BUILD == false）：显示小米互传，不显示 Direct Share
+     * - 国际 / 欧版 ROM（IS_INTERNATIONAL_BUILD == true）：显示 Direct Share，不显示小米互传
+     * - 无法识别 ROM 时兜底两项都显示，避免误隐藏可用开关
+     */
+    private fun detectShareSheetRegion(): ShareSheetRegion {
+        val forceAosp = getSystemProperty("persist.sys.sharesheet.aosp")
+            .equals("true", ignoreCase = true)
+        val debugRegion = getSystemProperty("persist.sys.sharesheet.region").toIntOrNull() ?: 0
+        if (debugRegion == 3) {
+            return ShareSheetRegion(showMiShare = true, showDirectShare = true)
+        }
+        val isInternational: Boolean? = when (debugRegion) {
+            1 -> false
+            2 -> true
+            else -> runCatching {
+                Class.forName("miui.os.Build")
+                    .getField("IS_INTERNATIONAL_BUILD")
+                    .getBoolean(null)
+            }.getOrNull() ?: getSystemProperty("ro.product.mod_device")
+                .takeIf { it.isNotEmpty() }
+                ?.endsWith("_global")
+        }
+        return when (isInternational) {
+            true -> ShareSheetRegion(showMiShare = false, showDirectShare = true)
+            false -> ShareSheetRegion(showMiShare = true, showDirectShare = forceAosp)
+            null -> ShareSheetRegion(showMiShare = true, showDirectShare = true)
+        }
+    }
+
+    private fun getSystemProperty(key: String): String = runCatching {
+        Class.forName("android.os.SystemProperties")
+            .getMethod("get", String::class.java, String::class.java)
+            .invoke(null, key, "") as? String ?: ""
+    }.getOrDefault("")
 
     override fun testActions(): List<Pair<String, () -> Unit>> =
         listOf(Pair(getString(R.string.action_test_effect), { showTestDialog() }))

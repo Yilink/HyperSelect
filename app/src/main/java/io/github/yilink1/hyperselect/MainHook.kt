@@ -1037,6 +1037,12 @@ class MainHook : XposedModule() {
     private val miShareHiddenByAdapter = java.util.WeakHashMap<Any, Boolean>()
     private val miShareLock = Any()
 
+    // Direct Share 行数在 HyperOS 3 上是静态方法 MiuiChooserGridAdapter.getDirectShareRowCount()，
+    // 在每次打开分享面板（createShortcutLoader / ChooserGridAdapterStubImpl.init）时刷新并冻结，
+    // 确保 <init> / getItemCount / getItemViewType / onBindViewHolder 始终一致且滚动零 IPC。
+    @Volatile
+    private var cachedHideDirectShare: Boolean? = null
+
     private fun recordRemovedViewTargets(removed: Collection<ComponentName>) {
         if (removed.isEmpty()) return
         synchronized(removedViewLock) {
@@ -1289,6 +1295,111 @@ class MainHook : XposedModule() {
         }.onFailure {
             log(Log.WARN, TAG, "Failed to hook MiShareConnectivity.isAvailable:\n${Log.getStackTraceString(it)}")
         }
+
+        // 8. 隐藏分享面板推荐联系人（Direct Share / Sharing Shortcuts）：
+        //    8a. ChooserActivity.createShortcutLoader(...) 返回 null（走系统低内存原生空分支），直接跳过后台快捷分享查询
+        runCatching {
+            val chooserClass = Class.forName("com.android.intentresolver.ChooserActivity", false, classLoader)
+            val createLoaderMethods = chooserClass.declaredMethods.filter { it.name == "createShortcutLoader" }
+            for (method in createLoaderMethods) {
+                hook(method).intercept { chain ->
+                    val ctx = (chain.args.firstOrNull() as? Context) ?: (chain.thisObject as? Context)
+                    if (refreshHideDirectShare(ctx)) null else chain.proceed()
+                }
+            }
+            if (createLoaderMethods.isNotEmpty()) {
+                log(Log.INFO, TAG, "Successfully hooked ChooserActivity.createShortcutLoader (${createLoaderMethods.size})")
+            }
+        }.onFailure {
+            log(Log.WARN, TAG, "Failed to hook ChooserActivity.createShortcutLoader:\n${Log.getStackTraceString(it)}")
+        }
+
+        //    8b. ChooserGridAdapterStubImpl.init(ChooserGridAdapter) -> 构造 MiuiChooserGridAdapter 前刷新冻结配置
+        runCatching {
+            val stubClass = Class.forName("com.android.intentresolver.ChooserGridAdapterStubImpl", false, classLoader)
+            val initMethod = stubClass.declaredMethods.firstOrNull {
+                it.name == "init" && it.parameterTypes.size == 1
+            }
+            if (initMethod != null) {
+                hook(initMethod).intercept { chain ->
+                    val gridAdapter = chain.args.firstOrNull()
+                    val ctx = runCatching {
+                        val listAdapter = gridAdapter?.javaClass?.getDeclaredField("mChooserListAdapter")
+                            ?.apply { isAccessible = true }?.get(gridAdapter)
+                        var curr: Class<*>? = listAdapter?.javaClass
+                        var found: Context? = null
+                        while (curr != null && curr != Any::class.java && found == null) {
+                            runCatching {
+                                found = curr.getDeclaredField("mContext")
+                                    .apply { isAccessible = true }.get(listAdapter) as? Context
+                            }
+                            curr = curr.superclass
+                        }
+                        found
+                    }.getOrNull()
+                    refreshHideDirectShare(ctx)
+                    chain.proceed()
+                }
+                log(Log.INFO, TAG, "Successfully hooked ChooserGridAdapterStubImpl.init")
+            }
+        }.onFailure {
+            log(Log.WARN, TAG, "Failed to hook ChooserGridAdapterStubImpl.init:\n${Log.getStackTraceString(it)}")
+        }
+
+        //    8c. MiuiChooserGridAdapter.getDirectShareRowCount() -> 返回 0 走国行原生分支，不建 DirectShareRowAdapter，零占位零闪烁
+        runCatching {
+            val adapterClass = Class.forName("com.android.intentresolver.adapter.MiuiChooserGridAdapter", false, classLoader)
+            val directShareMethod = adapterClass.declaredMethods.firstOrNull {
+                it.name == "getDirectShareRowCount" && it.parameterTypes.isEmpty()
+            }
+            if (directShareMethod != null) {
+                val chooserActivityField = runCatching {
+                    adapterClass.getDeclaredField("mChooserActivity").apply { isAccessible = true }
+                }.getOrNull()
+
+                hook(directShareMethod).intercept { chain ->
+                    val adapter = chain.thisObject
+                    val hide = shouldHideDirectShare {
+                        if (adapter != null) {
+                            runCatching { chooserActivityField?.get(adapter) as? Context }.getOrNull()
+                        } else {
+                            null
+                        }
+                    }
+                    if (hide) 0 else chain.proceed()
+                }
+                log(Log.INFO, TAG, "Successfully hooked MiuiChooserGridAdapter.getDirectShareRowCount")
+            }
+        }.onFailure {
+            log(Log.WARN, TAG, "Failed to hook MiuiChooserGridAdapter.getDirectShareRowCount:\n${Log.getStackTraceString(it)}")
+        }
+
+        //    8d. ChooserGridAdapter.getServiceTargetRowCount() -> 兜底 AOSP 样式分支（useAospVersion() == true）
+        runCatching {
+            val gridAdapterClass = Class.forName("com.android.intentresolver.grid.ChooserGridAdapter", false, classLoader)
+            val serviceRowMethod = gridAdapterClass.declaredMethods.firstOrNull {
+                it.name == "getServiceTargetRowCount" && it.parameterTypes.isEmpty()
+            }
+            if (serviceRowMethod != null) {
+                hook(serviceRowMethod).intercept { chain ->
+                    if (shouldHideDirectShare { null }) 0 else chain.proceed()
+                }
+                log(Log.INFO, TAG, "Successfully hooked ChooserGridAdapter.getServiceTargetRowCount")
+            }
+        }.onFailure {
+            log(Log.WARN, TAG, "Failed to hook ChooserGridAdapter.getServiceTargetRowCount:\n${Log.getStackTraceString(it)}")
+        }
+    }
+
+    private fun refreshHideDirectShare(context: Context?): Boolean {
+        val value = readResolverRules(context)?.hideDirectShare ?: false
+        cachedHideDirectShare = value
+        return value
+    }
+
+    private fun shouldHideDirectShare(contextProvider: () -> Context?): Boolean {
+        cachedHideDirectShare?.let { return it }
+        return refreshHideDirectShare(contextProvider())
     }
 
     private fun shouldHideMiShare(cacheKey: Any?, contextProvider: () -> Context?): Boolean {

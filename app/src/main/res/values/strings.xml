@@ -113,6 +113,7 @@
     <string name="menu_hide_all">Hide all</string>
     <string name="menu_restore_all">Restore all</string>
     <string name="menu_hide_mishare">Hide Mi Share</string>
+    <string name="menu_hide_direct_share">Hide Direct Share</string>
     <string name="menu_instructions">Instructions</string>
     <string name="toast_no_apps_to_restore">No apps to restore</string>
     <string name="toast_no_apps_to_hide">No apps to hide</string>
