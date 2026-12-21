@@ -30,8 +30,8 @@
     <string name="desc_open_with">文件与链接的解析弹窗</string>
     <string name="title_tile_manage">磁贴管理</string>
     <string name="desc_tile_manage">磁贴搜索与布局备份</string>
-    <string name="title_shortcut">快捷方式</string>
-    <string name="desc_shortcut">长按图标的快捷入口</string>
+    <string name="title_shortcut">快捷入口</string>
+    <string name="desc_shortcut">长按应用图标的菜单</string>
     <string name="format_tile_position">%1$s  · 已添加 · 第 %2$d 位</string>
     <string name="empty_no_apps_available_tile">暂无支持快捷开关的应用</string>
     <string name="action_remove_tile_compact">移除</string>
@@ -94,7 +94,7 @@
     <string name="empty_no_apps_available_text">暂无支持文本操作的应用</string>
     <string name="empty_no_apps_available_share">暂无可用的分享应用</string>
     <string name="empty_no_apps_available_open_with">暂无可用的打开方式应用</string>
-    <string name="empty_no_shortcuts">未发现任何快捷方式</string>
+    <string name="empty_no_shortcuts">未发现任何快捷入口</string>
 
     <!-- Undo & Operations -->
     <string name="undo_pinned">已置顶「%s」</string>

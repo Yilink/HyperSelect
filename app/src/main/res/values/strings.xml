@@ -30,7 +30,7 @@
     <string name="desc_open_with">File and link resolver dialog</string>
     <string name="title_tile_manage">Tile Management</string>
     <string name="desc_tile_manage">Search tiles &amp; backup layout</string>
-    <string name="title_shortcut">Shortcuts</string>
+    <string name="title_shortcut">App Shortcuts</string>
     <string name="desc_shortcut">Long-press menu entries</string>
     <string name="format_tile_position">%1$s  · Added · #%2$d</string>
     <string name="empty_no_apps_available_tile">No apps support Quick Settings tiles</string>
