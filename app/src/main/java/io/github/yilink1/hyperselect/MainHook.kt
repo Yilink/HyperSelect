@@ -1133,6 +1133,8 @@ class MainHook : XposedModule() {
         }
 
         // 3. Hook ChooserListAdapter$2.onPostExecute(Object)
+        // HyperOS 4 已把 ChooserListAdapter 的异步更新改成 executor + lambda，不再有匿名内部类 $2，
+        // 该钩点只存在于旧版 / AOSP 分支；类缺失属预期，不打警告。
         runCatching {
             val taskClass = Class.forName("com.android.intentresolver.ChooserListAdapter\$2", false, classLoader)
             val postMethod = taskClass.declaredMethods.firstOrNull {
@@ -1153,7 +1155,11 @@ class MainHook : XposedModule() {
                 log(Log.INFO, TAG, "Successfully hooked ChooserListAdapter\$2.onPostExecute")
             }
         }.onFailure {
-            log(Log.WARN, TAG, "Failed to hook ChooserListAdapter\$2:\n${Log.getStackTraceString(it)}")
+            if (it is ClassNotFoundException) {
+                if (DEBUG) log(Log.INFO, TAG, "ChooserListAdapter\$2 absent; legacy hook skipped")
+            } else {
+                log(Log.WARN, TAG, "Failed to hook ChooserListAdapter\$2:\n${Log.getStackTraceString(it)}")
+            }
         }
 
         // 4. Hook ResolverListController.sort(List) fallback
