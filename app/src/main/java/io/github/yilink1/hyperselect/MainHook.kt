@@ -89,22 +89,24 @@ class MainHook : XposedModule() {
     private var settingsProviderHooked = false
     private val tileSettingsLock = Any()
     private val refreshTask = Runnable {
-        synchronized(refreshLock) { refreshAt = Long.MAX_VALUE }
-        if (!servicesReady) {
-            // Fallback for ROMs without the expected boot-phase method.
-            servicesReady = runCatching {
-                Class.forName("android.os.SystemProperties")
-                    .getMethod("get", String::class.java)
-                    .invoke(null, "sys.boot_completed") == "1"
-            }.getOrDefault(false)
-        }
-        if (!servicesReady) {
-            scheduleRefresh(1_000L)
-        } else if (refreshRules()) {
-            retryDelayMs = 1_000L
-        } else {
-            scheduleRefresh(retryDelayMs)
-            retryDelayMs = (retryDelayMs * 2).coerceAtMost(60_000L)
+        runCatching {
+            synchronized(refreshLock) { refreshAt = Long.MAX_VALUE }
+            if (!servicesReady) {
+                // Fallback for ROMs without the expected boot-phase method.
+                servicesReady = runCatching {
+                    Class.forName("android.os.SystemProperties")
+                        .getMethod("get", String::class.java)
+                        .invoke(null, "sys.boot_completed") == "1"
+                }.getOrDefault(false)
+            }
+            if (!servicesReady) {
+                scheduleRefresh(1_000L)
+            } else if (refreshRules()) {
+                retryDelayMs = 1_000L
+            } else {
+                scheduleRefresh(retryDelayMs)
+                retryDelayMs = (retryDelayMs * 2).coerceAtMost(60_000L)
+            }
         }
     }
 
@@ -213,7 +215,7 @@ class MainHook : XposedModule() {
                 context.contentResolver.registerContentObserver(
                     ConfigProvider.CONTENT_URI, true,
                     object : ContentObserver(workerHandler) {
-                        override fun onChange(selfChange: Boolean) { scheduleRefresh() }
+                        override fun onChange(selfChange: Boolean) { runCatching { scheduleRefresh() } }
                     }
                 )
                 // 普通应用无法读取 sysui_qs_tiles，由 system_server 代读并随规则同步给模块。
@@ -221,7 +223,7 @@ class MainHook : XposedModule() {
                     context.contentResolver.registerContentObserver(
                         Settings.Secure.getUriFor(ConfigProvider.SETTING_QS_TILES), false,
                         object : ContentObserver(workerHandler) {
-                            override fun onChange(selfChange: Boolean) { scheduleRefresh() }
+                            override fun onChange(selfChange: Boolean) { runCatching { scheduleRefresh() } }
                         }
                     )
                 }
@@ -1771,9 +1773,10 @@ class MainHook : XposedModule() {
             }
         }
 
-        val blacklist = when {
-            effectiveAction == Intent.ACTION_VIEW -> config.openWithBlacklist
-            else -> config.shareBlacklist
+        val blacklist = when (effectiveAction) {
+            Intent.ACTION_VIEW -> config.openWithBlacklist
+            Intent.ACTION_SEND, Intent.ACTION_SEND_MULTIPLE -> config.shareBlacklist
+            else -> emptySet()
         }
 
         val removedComponents = ArrayList<ComponentName>()
@@ -1797,9 +1800,10 @@ class MainHook : XposedModule() {
         // 记录打开方式（VIEW）弹窗中被隐藏的组件，用于在点「总是」时补回 set（用后即清）
         if (effectiveAction == Intent.ACTION_VIEW) recordRemovedViewTargets(removedComponents)
 
-        val customOrder = when {
-            effectiveAction == Intent.ACTION_VIEW -> config.openWithCustomOrder
-            else -> config.shareCustomOrder
+        val customOrder = when (effectiveAction) {
+            Intent.ACTION_VIEW -> config.openWithCustomOrder
+            Intent.ACTION_SEND, Intent.ACTION_SEND_MULTIPLE -> config.shareCustomOrder
+            else -> emptyList()
         }
 
         if (customOrder.isNotEmpty()) {

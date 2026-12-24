@@ -50,8 +50,11 @@ class HyperSwitch @JvmOverloads constructor(
     }
 
     fun setChecked(value: Boolean, animate: Boolean) {
-        checked = value
         val target = if (value) 1f else 0f
+        if (checked == value && !animate && (animator?.isRunning == true || progress == target)) {
+            return
+        }
+        checked = value
         animator?.cancel()
         if (!animate || !isAttachedToWindow) {
             progress = target

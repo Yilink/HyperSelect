@@ -70,8 +70,8 @@ data class RuleConfig(
         fun parseResponse(json: String?): RuleConfig? = runCatching {
             require(!json.isNullOrBlank())
             val root = JSONObject(json)
-            val blacklist = root.optJSONArray("blacklist") ?: JSONArray()
-            val order = root.optJSONArray("order") ?: JSONArray()
+            val blacklist = root.opt("blacklist") as? JSONArray ?: return null
+            val order = root.opt("order") as? JSONArray ?: return null
             val blockAiWriting = root.optBoolean("blockAiWriting", true)
             val debugLogging = root.optBoolean("debugLogging", false)
             val shareBlacklist = root.optJSONArray("shareBlacklist") ?: JSONArray()
@@ -83,14 +83,20 @@ data class RuleConfig(
             val hideDirectShare = root.optBoolean("hideDirectShare", false)
             val shortcutBlacklist = root.optJSONArray("shortcutBlacklist") ?: JSONArray()
 
+            fun strictStrings(array: JSONArray): List<String> = (0 until array.length()).map {
+                val value = array.opt(it)
+                require(value is String) { "Expected string at index $it" }
+                value
+            }.filter { it.isNotBlank() }
+
             fun strings(array: JSONArray): List<String> = (0 until array.length()).mapNotNull {
                 val value = array.opt(it)
                 if (value is String && value.isNotBlank()) value else null
             }
 
             RuleConfig(
-                blacklist = strings(blacklist).toSet(),
-                customOrder = strings(order),
+                blacklist = strictStrings(blacklist).toSet(),
+                customOrder = strictStrings(order),
                 blockAiWriting = blockAiWriting,
                 debugLogging = debugLogging,
                 shareBlacklist = strings(shareBlacklist).toSet(),
