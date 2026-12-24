@@ -24,9 +24,9 @@ android {
             val keystoreFile = file("release.jks")
             if (keystoreFile.exists()) {
                 storeFile = keystoreFile
-                storePassword = System.getenv("KEYSTORE_PASSWORD") ?: ""
-                keyAlias = System.getenv("ALIAS") ?: ""
-                keyPassword = System.getenv("KEY_PASSWORD") ?: ""
+                storePassword = providers.environmentVariable("KEYSTORE_PASSWORD").orNull.orEmpty()
+                keyAlias = providers.environmentVariable("ALIAS").orNull.orEmpty()
+                keyPassword = providers.environmentVariable("KEY_PASSWORD").orNull.orEmpty()
             } else {
                 initWith(getByName("debug"))
             }
@@ -59,4 +59,27 @@ dependencies {
     implementation("androidx.viewpager2:viewpager2:1.1.0")
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation("androidx.test:runner:1.7.0")
+}
+
+val verifyReleaseSigning = tasks.register("verifyReleaseSigning") {
+    val keystoreFile = layout.projectDirectory.file("release.jks").asFile
+    val requireSigning = providers.environmentVariable("REQUIRE_RELEASE_SIGNING").orNull == "true" ||
+        providers.gradleProperty("requireReleaseSigning").orNull == "true"
+    val storePwd = providers.environmentVariable("KEYSTORE_PASSWORD").orNull
+    val aliasName = providers.environmentVariable("ALIAS").orNull
+    val keyPwd = providers.environmentVariable("KEY_PASSWORD").orNull
+
+    doLast {
+        if (!requireSigning) return@doLast
+        if (!keystoreFile.exists()) {
+            throw GradleException("已要求正式签名（requireReleaseSigning），但找不到 app/release.jks，拒绝回退到 debug 签名。")
+        }
+        if (storePwd.isNullOrBlank() || aliasName.isNullOrBlank() || keyPwd.isNullOrBlank()) {
+            throw GradleException("正式签名需要 KEYSTORE_PASSWORD、ALIAS、KEY_PASSWORD 环境变量，且不能为空。")
+        }
+    }
+}
+
+tasks.matching { it.name == "preReleaseBuild" || it.name == "validateSigningRelease" }.configureEach {
+    dependsOn(verifyReleaseSigning)
 }

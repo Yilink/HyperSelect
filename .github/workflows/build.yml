@@ -40,6 +40,19 @@ jobs:
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
 
+      - name: Check release signing secrets (tags only)
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          ALIAS: ${{ secrets.ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ -z "$SIGNING_KEY" ] || [ -z "$KEYSTORE_PASSWORD" ] || [ -z "$ALIAS" ] || [ -z "$KEY_PASSWORD" ]; then
+            echo "::error::正式发布缺少签名 Secrets（SIGNING_KEY / KEYSTORE_PASSWORD / ALIAS / KEY_PASSWORD），已终止构建，防止发出 debug 签名的 Release。"
+            exit 1
+          fi
+
       - name: Decode Release Keystore
         env:
           SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
@@ -58,6 +71,7 @@ jobs:
           ALIAS: ${{ secrets.ALIAS }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          REQUIRE_RELEASE_SIGNING: ${{ startsWith(github.ref, 'refs/tags/v') && 'true' || 'false' }}
         run: ./gradlew assembleRelease --stacktrace
 
       - name: Prepare Release Artifact
