@@ -69,9 +69,6 @@ abstract class ManageListActivity : AppCompatActivity() {
     /** 副标题是否优先显示应用名（包名的可读性差）。快捷方式页开启。 */
     protected open val preferAppName: Boolean = false
 
-    /** 顶部操作提示。关闭排序能力的页面只保留收纳说明。 */
-    protected open val topHintRes: Int = R.string.manage_top_hint
-
     /** 在后台线程调用。 */
     protected abstract fun queryTargets(pm: PackageManager): List<ResolveInfo>
     protected abstract fun blacklistOf(config: RuleConfig): Set<String>
@@ -194,7 +191,6 @@ abstract class ManageListActivity : AppCompatActivity() {
         tvTabVisible = findViewById(R.id.tvTabVisible)
         tvTabHidden = findViewById(R.id.tvTabHidden)
         tvHint = findViewById(R.id.tvHint)
-        tvHint.setText(topHintRes)
         recyclerView = findViewById(R.id.recyclerView)
         progressBar = findViewById(R.id.progressBar)
         tvEmpty = findViewById(R.id.tvEmpty)
@@ -375,26 +371,8 @@ abstract class ManageListActivity : AppCompatActivity() {
             val hiddenList = ArrayList<TextActionItem>()
             for (item in all) if (item.isEnabled) shown.add(item) else hiddenList.add(item)
 
-            // 旧版迁移容错（仅执行一次）：旧版本曾将所有扫描到的应用全量写入 order。
-            // 若首次检测时 order 数量异常庞大（超过 10 个且占大部分），视为旧版全量 dump，重置为 0 置顶，恢复全员随系统流动。
-            val migrationSp = getSharedPreferences(PREFS, MODE_PRIVATE)
-            val migrationKey = "legacy_full_dump_checked_${javaClass.simpleName}"
-            val isLegacyFullDump = if (enablePinnedSection && !migrationSp.getBoolean(migrationKey, false)) {
-                val detected = order.size > 10 && order.size >= (shown.size * 0.5)
-                if (detected) {
-                    val latest = RuleStore.load(this)
-                    RuleStore.save(this, withRules(latest, blacklistOf(latest), emptyList()))
-                    contentResolver.notifyChange(ConfigProvider.CONTENT_URI, null)
-                }
-                migrationSp.edit().putBoolean(migrationKey, true).apply()
-                detected
-            } else {
-                false
-            }
-            val effectiveOrder = if (isLegacyFullDump) emptyList() else order
-
             val orderIndex = HashMap<String, Int>()
-            effectiveOrder.forEachIndexed { index, key -> if (!orderIndex.containsKey(key)) orderIndex[key] = index }
+            order.forEachIndexed { index, key -> if (!orderIndex.containsKey(key)) orderIndex[key] = index }
 
             var initialPinnedCount = 0
             if (enablePinnedSection) {

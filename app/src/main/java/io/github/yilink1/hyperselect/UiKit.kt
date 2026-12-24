@@ -558,10 +558,12 @@ internal fun Activity.showHyperOptionSheet(
         bold = false
     ) {
         dialog.dismiss()
+    }.apply {
+        textSize = 15f
     }
     root.addView(
         cancelBtn,
-        LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(46)).apply {
+        LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(43)).apply {
             topMargin = dp(14)
         }
     )

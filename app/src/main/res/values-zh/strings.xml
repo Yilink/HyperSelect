@@ -2,7 +2,7 @@
 <resources>
     <!-- App & Module Metadata -->
     <string name="app_name">HyperSelect</string>
-    <string name="xposed_description">去除澎湃 AI 写作气泡，自由管理与净化文本选择、分享及打开方式</string>
+    <string name="xposed_description">定制 HyperOS 文本选择菜单、系统分享、打开方式、快捷入口与控制中心磁贴</string>
 
     <!-- Navigation & Common Actions -->
     <string name="action_more">更多</string>
@@ -101,7 +101,6 @@
     <!-- Manage Screen (Shared by Text / Share / Open With) -->
     <string name="search_hint">搜索应用名或包名</string>
     <string name="manage_top_hint">长按或拖动手柄调整排序，向左滑可收纳</string>
-    <string name="manage_top_hint_swipe_only">向左滑可收纳</string>
     <string name="shortcut_pin_success">已将「%1$s」添加至桌面</string>
     <string name="shortcut_pin_disabled">该快捷入口当前未启用，无法创建</string>
     <string name="shortcut_pin_unsupported">当前桌面不支持创建快捷方式</string>

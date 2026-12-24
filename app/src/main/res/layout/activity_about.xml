@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
+    xmlns:tools="http://schemas.android.com/tools"
     android:id="@+id/aboutRoot"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
@@ -92,7 +93,7 @@
                     android:layout_marginTop="3dp"
                     android:paddingHorizontal="16dp"
                     android:paddingVertical="8dp"
-                    android:text="v1.1.1 (Release)"
+                    tools:text="v1.4.0 (12)"
                     android:textColor="@color/hyper_text_secondary"
                     android:textSize="13sp" />
             </LinearLayout>

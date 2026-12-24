@@ -2,7 +2,7 @@
 <resources>
     <!-- App & Module Metadata -->
     <string name="app_name">HyperSelect</string>
-    <string name="xposed_description">Remove the HyperOS AI Writing bubble and customize text selection, share, and Open With menus</string>
+    <string name="xposed_description">Customize HyperOS text selection, System Share, Open With, App Shortcuts, and Control Center tiles</string>
 
     <!-- Navigation & Common Actions -->
     <string name="action_more">More</string>
@@ -101,7 +101,6 @@
     <!-- Manage Screen (Shared by Text / Share / Open With) -->
     <string name="search_hint">Search app name or package</string>
     <string name="manage_top_hint">Drag handle to reorder, swipe left to hide</string>
-    <string name="manage_top_hint_swipe_only">Swipe left to hide</string>
     <string name="shortcut_pin_success">Added \"%1$s\" to Home screen</string>
     <string name="shortcut_pin_disabled">This shortcut is currently disabled</string>
     <string name="shortcut_pin_unsupported">Current launcher does not support pinning shortcuts</string>
