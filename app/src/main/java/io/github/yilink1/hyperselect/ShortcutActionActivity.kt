@@ -11,11 +11,13 @@ import android.content.pm.ResolveInfo
 import android.content.pm.ShortcutInfo
 import android.content.pm.ShortcutManager
 import android.graphics.drawable.Drawable
+import android.os.Build
 import android.os.Bundle
 import android.os.Process
 import android.util.Log
 import android.widget.Toast
 import androidx.core.content.ContextCompat
+import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -94,6 +96,74 @@ class ShortcutActionActivity : ManageListActivity() {
 
     override fun helpFooterHint(): String = getString(R.string.help_shortcut_footer_hint)
 
+    override fun extraMenuItems(): List<PopupMenuItem> = listOf(
+        PopupMenuItem(
+            label = getString(R.string.menu_shortcut_smart_clean),
+            enabled = isListLoaded()
+        ) {
+            showSmartCleanSheet()
+        }
+    )
+
+    private enum class JunkCategory(val labelRes: Int) {
+        UNINSTALL(R.string.shortcut_junk_uninstall),
+        CLEAN(R.string.shortcut_junk_clean),
+        PROMO(R.string.shortcut_junk_promo)
+    }
+
+    private fun showSmartCleanSheet() {
+        val candidates = currentVisibleItems()
+            .mapNotNull { item ->
+                val cat = matchJunkCategory(item) ?: return@mapNotNull null
+                item to cat
+            }
+            .sortedBy { it.second.ordinal }
+
+        if (candidates.isEmpty()) {
+            Toast.makeText(this, R.string.toast_no_junk_shortcuts, Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        val sheetItems = candidates.map { (item, cat) ->
+            HyperMultiSelectItem(
+                icon = item.icon,
+                title = item.label,
+                subtitle = item.appName.ifBlank { item.packageName },
+                tag = getString(cat.labelRes)
+            )
+        }
+
+        showHyperMultiSelectSheet(
+            title = getString(R.string.dialog_shortcut_junk_title, candidates.size),
+            subtitle = getString(R.string.dialog_shortcut_junk_subtitle),
+            items = sheetItems,
+            initialChecked = true,
+            confirmTextProvider = { count ->
+                if (count > 0) getString(R.string.action_hide_selected_count, count)
+                else getString(R.string.action_hide_selected)
+            }
+        ) { selectedIndices ->
+            hideItems(selectedIndices.map { candidates[it].first })
+        }
+    }
+
+    private fun matchJunkCategory(item: TextActionItem): JunkCategory? {
+        val label = item.label.lowercase(Locale.ROOT)
+        val shortcutId = item.componentName.substringAfter("/shortcut.", "").lowercase(Locale.ROOT)
+        val isLegitCleaner = item.packageName in LEGIT_CLEANER_PACKAGES
+
+        // 先按标题精准归类，避免像贴吧把全部入口 ID 都前缀成 uninstall_shortcut_* 导致误标成「卸载挽留」。
+        if (UNINSTALL_LABEL_KEYS.any { label.contains(it) }) return JunkCategory.UNINSTALL
+        if (!isLegitCleaner && CLEAN_LABEL_KEYS.any { label.contains(it) }) return JunkCategory.CLEAN
+        if (PROMO_LABEL_KEYS.any { label.contains(it) }) return JunkCategory.PROMO
+
+        // 标题未命中时再按 ID 兜底（如快手把卸载挽留伪装成「删除」，ID 为 kwai://retain）。
+        if (UNINSTALL_ID_KEYS.any { shortcutId.contains(it) }) return JunkCategory.UNINSTALL
+        if (!isLegitCleaner && CLEAN_ID_KEYS.any { shortcutId.contains(it) }) return JunkCategory.CLEAN
+        if (PROMO_ID_KEYS.any { shortcutId.contains(it) }) return JunkCategory.PROMO
+        return null
+    }
+
     override fun onRowAction(item: TextActionItem) {
         val info = shortcutInfoMap[item.componentName] ?: return
         if (!info.isEnabled) {
@@ -169,6 +239,14 @@ class ShortcutActionActivity : ManageListActivity() {
             if (pkg == packageName) return@mapNotNull null
 
             val key = shortcutKey(pkg, info.id)
+            val isBlacklisted = blacklist.contains(key) || blacklist.contains(pkg)
+            // 已禁用或声明从桌面长按菜单排除的条目本身不会在桌面长按菜单出现，
+            // 未被用户手动收纳时不展示在列表中（已收纳的保留以便随时恢复）。
+            val excludedFromLauncher = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                info.isExcludedFromSurfaces(ShortcutInfo.SURFACE_LAUNCHER)
+            if (!isBlacklisted && (!info.isEnabled || excludedFromLauncher)) {
+                return@mapNotNull null
+            }
             shortcutInfoMap[key] = info
 
             val app = appCache.getOrPut(pkg) {
@@ -188,7 +266,7 @@ class ShortcutActionActivity : ManageListActivity() {
                 icon = runCatching {
                     launcherApps.getShortcutIconDrawable(info, resources.displayMetrics.densityDpi)
                 }.getOrNull() ?: app.second,
-                isEnabled = !blacklist.contains(key) && !blacklist.contains(pkg),
+                isEnabled = !isBlacklisted,
                 appName = app.first
             )
         }
@@ -201,5 +279,34 @@ class ShortcutActionActivity : ManageListActivity() {
         const val FLAG_MATCH_ALL_PACKAGES = 0x00000200
         const val ACTION_SHORTCUT_PINNED = "io.github.yilink1.hyperselect.ACTION_SHORTCUT_PINNED"
         const val EXTRA_PINNED_LABEL = "extra_pinned_label"
+
+        val LEGIT_CLEANER_PACKAGES = setOf(
+            "com.miui.securitymanager",
+            "com.miui.cleanmaster",
+            "com.google.android.apps.nbu.files"
+        )
+
+        val UNINSTALL_LABEL_KEYS = listOf("卸载", "挽留", "uninstall", "retention")
+        val UNINSTALL_ID_KEYS = listOf("uninstall", "retention", "longpress=unload", "kwai://retain")
+
+        val CLEAN_LABEL_KEYS = listOf(
+            "空间清理", "清理空间", "垃圾清理", "清理缓存", "清除缓存",
+            "内存不足", "微信清理", "微信专清", "清理加速", "内存清理",
+            "手机清理", "一键清理", "深度清理"
+        )
+        val CLEAN_ID_KEYS = listOf(
+            "clean_cache", "clearcache", "shortcut_clean", "shortcut_ec_clean",
+            "diskclean", "clean_phone", "secondcleanup", "shortcut_clear"
+        )
+
+        val PROMO_LABEL_KEYS = listOf(
+            "领红包", "领现金", "领金币", "赚金币", "赚现金", "领米金",
+            "领视频会员", "领音乐会员", "0元领", "天天签到", "一键签到",
+            "签到领", "成长任务", "我的福利", "钱包余额", "抽奖", "提现", "赚钱"
+        )
+        val PROMO_ID_KEYS = listOf(
+            "welfare", "redpacket", "hongbao", "get_rewards", "max_money",
+            "earnpage", "encourage.", "migold", "legou_task_center", "task_center"
+        )
     }
 }

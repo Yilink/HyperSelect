@@ -19,6 +19,10 @@
     <string name="action_hide">收纳</string>
     <string name="action_restore">恢复</string>
     <string name="action_create_shortcut">创建</string>
+    <string name="action_select_all">全选</string>
+    <string name="action_deselect_all">全不选</string>
+    <string name="action_hide_selected">收纳所选</string>
+    <string name="action_hide_selected_count">收纳所选 (%1$d)</string>
     <string name="desc_drag_sort">拖动排序</string>
     <string name="desc_restore_display">恢复显示</string>
 
@@ -120,7 +124,14 @@
     <string name="menu_restore_all">全部恢复</string>
     <string name="menu_hide_mishare">隐藏小米互传</string>
     <string name="menu_hide_direct_share">隐藏推荐联系人</string>
+    <string name="menu_shortcut_smart_clean">智能清理</string>
     <string name="menu_instructions">使用说明</string>
+    <string name="dialog_shortcut_junk_title">发现 %1$d 项可清理入口</string>
+    <string name="dialog_shortcut_junk_subtitle">勾选后将从应用长按菜单中隐藏，可随时恢复</string>
+    <string name="shortcut_junk_uninstall">卸载挽留</string>
+    <string name="shortcut_junk_clean">清理推广</string>
+    <string name="shortcut_junk_promo">福利推广</string>
+    <string name="toast_no_junk_shortcuts">当前没有需要清理的入口</string>
     <string name="toast_no_apps_to_restore">没有需要恢复的应用</string>
     <string name="toast_no_apps_to_hide">没有需要收纳的应用</string>
 

@@ -7,8 +7,10 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
+import android.graphics.drawable.GradientDrawable
 import android.text.TextUtils
 import android.view.Gravity
+import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
@@ -16,6 +18,7 @@ import android.view.WindowManager
 import android.view.animation.DecelerateInterpolator
 import android.view.animation.PathInterpolator
 import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.PopupWindow
@@ -27,6 +30,8 @@ import androidx.core.graphics.Insets
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.doOnPreDraw
+import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.RecyclerView
 
 /** dp -> px（取整）。 */
 internal fun Context.dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
@@ -652,4 +657,303 @@ internal fun Activity.showHyperInputSheet(
             WindowCompat.getInsetsController(win, editText).show(WindowInsetsCompat.Type.ime())
         }
     }
+}
+
+internal data class HyperMultiSelectItem(
+    val icon: Drawable?,
+    val title: String,
+    val subtitle: String,
+    val tag: String? = null
+)
+
+/** 澎湃风多选底部弹窗（带图标、原因标签、全选切换与底部撤销联动）。 */
+internal fun Activity.showHyperMultiSelectSheet(
+    title: String,
+    subtitle: String? = null,
+    items: List<HyperMultiSelectItem>,
+    initialChecked: Boolean = true,
+    confirmTextProvider: (selectedCount: Int) -> String,
+    onConfirm: (selectedIndices: List<Int>) -> Unit
+) {
+    if (items.isEmpty()) return
+
+    val root = createSheetContainer().apply {
+        setBackgroundResource(R.drawable.bg_dialog_modern)
+        clipToOutline = true
+    }
+    val dialog = AlertDialog.Builder(this).setView(root).create()
+
+    val checked = BooleanArray(items.size) { initialChecked }
+    val primaryColor = ContextCompat.getColor(this, R.color.hyper_text_primary)
+    val secondaryColor = ContextCompat.getColor(this, R.color.hyper_text_secondary)
+    val accentColor = ContextCompat.getColor(this, R.color.hyper_accent)
+    val uncheckedStrokeColor = ContextCompat.getColor(this, R.color.hyper_switch_off)
+    val dividerColor = ContextCompat.getColor(this, R.color.hyper_divider)
+    val tagTextColor = ContextCompat.getColor(this, R.color.hyper_pill_grey_text)
+
+    val titleRow = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+    }
+    titleRow.addView(
+        TextView(this).apply {
+            text = title
+            textSize = 19f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(primaryColor)
+        },
+        LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+    )
+    val toggleAllBtn = TextView(this).apply {
+        textSize = 13.5f
+        typeface = Typeface.DEFAULT_BOLD
+        setTextColor(accentColor)
+        setPadding(dp(8), dp(4), dp(2), dp(4))
+        isClickable = true
+        isFocusable = true
+    }
+    titleRow.addView(toggleAllBtn)
+    root.addView(
+        titleRow,
+        LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+    )
+
+    if (!subtitle.isNullOrBlank()) {
+        root.addView(
+            TextView(this).apply {
+                text = subtitle
+                textSize = 12.5f
+                setTextColor(secondaryColor)
+            },
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(4)
+            }
+        )
+    }
+
+    lateinit var confirmBtn: TextView
+    fun syncControls() {
+        val count = checked.count { it }
+        toggleAllBtn.text = getString(
+            if (count == items.size) R.string.action_deselect_all else R.string.action_select_all
+        )
+        confirmBtn.text = confirmTextProvider(count)
+        confirmBtn.isEnabled = count > 0
+        confirmBtn.alpha = if (count > 0) 1f else 0.45f
+    }
+
+    class RowHolder(
+        val row: LinearLayout,
+        val ivIcon: ImageView,
+        val tvTitle: TextView,
+        val tvTag: TextView,
+        val tvSub: TextView,
+        val checkBox: FrameLayout,
+        val ivCheck: ImageView,
+        val divider: View
+    ) : RecyclerView.ViewHolder(row)
+
+    val sheetAdapter = object : RecyclerView.Adapter<RowHolder>() {
+        override fun getItemCount(): Int = items.size
+
+        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RowHolder {
+            val container = LinearLayout(this@showHyperMultiSelectSheet).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = RecyclerView.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                )
+            }
+            val content = LinearLayout(this@showHyperMultiSelectSheet).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(6), dp(11), dp(6), dp(11))
+                setBackgroundResource(R.drawable.bg_item_ripple)
+                isClickable = true
+                isFocusable = true
+            }
+            val ivIcon = ImageView(this@showHyperMultiSelectSheet).apply {
+                scaleType = ImageView.ScaleType.FIT_CENTER
+            }
+            content.addView(
+                ivIcon,
+                LinearLayout.LayoutParams(dp(34), dp(34)).apply { marginEnd = dp(12) }
+            )
+
+            val textCol = LinearLayout(this@showHyperMultiSelectSheet).apply {
+                orientation = LinearLayout.VERTICAL
+            }
+            val topLine = LinearLayout(this@showHyperMultiSelectSheet).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            val tvTitle = TextView(this@showHyperMultiSelectSheet).apply {
+                textSize = 15f
+                setTextColor(primaryColor)
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+            }
+            val tvTag = TextView(this@showHyperMultiSelectSheet).apply {
+                textSize = 11f
+                setTextColor(tagTextColor)
+                setBackgroundResource(R.drawable.bg_btn_pill_neutral)
+                setPadding(dp(7), dp(2), dp(7), dp(2))
+                maxLines = 1
+            }
+            topLine.addView(
+                tvTitle,
+                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginEnd = dp(6)
+                }
+            )
+            topLine.addView(tvTag)
+            textCol.addView(
+                topLine,
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            )
+
+            val tvSub = TextView(this@showHyperMultiSelectSheet).apply {
+                textSize = 12f
+                setTextColor(secondaryColor)
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+            }
+            textCol.addView(
+                tvSub,
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    topMargin = dp(2)
+                }
+            )
+            content.addView(
+                textCol,
+                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginEnd = dp(10)
+                }
+            )
+
+            val checkBox = FrameLayout(this@showHyperMultiSelectSheet)
+            val ivCheck = ImageView(this@showHyperMultiSelectSheet).apply {
+                setImageResource(R.drawable.ic_check)
+            }
+            checkBox.addView(
+                ivCheck,
+                FrameLayout.LayoutParams(dp(14), dp(14), Gravity.CENTER)
+            )
+            content.addView(checkBox, LinearLayout.LayoutParams(dp(22), dp(22)))
+
+            val divider = View(this@showHyperMultiSelectSheet).apply {
+                setBackgroundColor(dividerColor)
+            }
+            container.addView(
+                content,
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            )
+            container.addView(
+                divider,
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 1).apply {
+                    marginStart = dp(48)
+                }
+            )
+            return RowHolder(container, ivIcon, tvTitle, tvTag, tvSub, checkBox, ivCheck, divider)
+        }
+
+        override fun onBindViewHolder(holder: RowHolder, position: Int) {
+            val item = items[position]
+            val isChecked = checked[position]
+            holder.ivIcon.setImageDrawable(item.icon)
+            holder.tvTitle.text = item.title
+            holder.tvSub.text = item.subtitle
+            if (item.tag.isNullOrBlank()) {
+                holder.tvTag.visibility = View.GONE
+            } else {
+                holder.tvTag.visibility = View.VISIBLE
+                holder.tvTag.text = item.tag
+            }
+
+            holder.checkBox.background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                if (isChecked) {
+                    setColor(accentColor)
+                } else {
+                    setColor(Color.TRANSPARENT)
+                    setStroke(dp(1) + 1, uncheckedStrokeColor)
+                }
+            }
+            holder.ivCheck.visibility = if (isChecked) View.VISIBLE else View.INVISIBLE
+            holder.divider.visibility = if (position == items.lastIndex) View.GONE else View.VISIBLE
+
+            holder.row.getChildAt(0).setOnClickListener { v ->
+                val idx = holder.bindingAdapterPosition
+                if (idx == RecyclerView.NO_POSITION) return@setOnClickListener
+                checked[idx] = !checked[idx]
+                v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                notifyItemChanged(idx)
+                syncControls()
+            }
+        }
+    }
+
+    val list = RecyclerView(this).apply {
+        layoutManager = LinearLayoutManager(this@showHyperMultiSelectSheet)
+        adapter = sheetAdapter
+        itemAnimator = null
+        overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
+    }
+    val maxListHeight = (windowManager.currentWindowMetrics.bounds.height() * 0.58f).toInt()
+    val estimatedHeight = items.size * dp(60)
+    val listHeight = if (estimatedHeight > maxListHeight) maxListHeight else ViewGroup.LayoutParams.WRAP_CONTENT
+    root.addView(
+        list,
+        LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, listHeight).apply {
+            topMargin = dp(12)
+        }
+    )
+
+    val buttonRow = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+    }
+    val cancelBtn = createSheetPillButton(
+        label = getString(R.string.action_cancel),
+        backgroundRes = R.drawable.bg_btn_sheet_neutral,
+        textColor = primaryColor,
+        bold = false
+    ) {
+        dialog.dismiss()
+    }
+    confirmBtn = createSheetPillButton(
+        label = confirmTextProvider(items.size),
+        backgroundRes = R.drawable.bg_intro_btn,
+        textColor = Color.WHITE,
+        bold = true
+    ) {
+        val selected = checked.indices.filter { checked[it] }
+        if (selected.isEmpty()) return@createSheetPillButton
+        dialog.dismiss()
+        onConfirm(selected)
+    }
+    buttonRow.addView(
+        cancelBtn,
+        LinearLayout.LayoutParams(0, dp(46), 1f).apply { marginEnd = dp(10) }
+    )
+    buttonRow.addView(
+        confirmBtn,
+        LinearLayout.LayoutParams(0, dp(46), 1f)
+    )
+    root.addView(
+        buttonRow,
+        LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            topMargin = dp(16)
+        }
+    )
+
+    toggleAllBtn.setOnClickListener {
+        val target = checked.count { it } < items.size
+        checked.fill(target)
+        @SuppressLint("NotifyDataSetChanged")
+        sheetAdapter.notifyDataSetChanged()
+        syncControls()
+    }
+
+    syncControls()
+    showHyperSheet(dialog)
 }

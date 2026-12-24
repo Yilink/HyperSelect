@@ -19,6 +19,10 @@
     <string name="action_hide">Hide</string>
     <string name="action_restore">Restore</string>
     <string name="action_create_shortcut">Create</string>
+    <string name="action_select_all">Select all</string>
+    <string name="action_deselect_all">Deselect all</string>
+    <string name="action_hide_selected">Hide selected</string>
+    <string name="action_hide_selected_count">Hide selected (%1$d)</string>
     <string name="desc_drag_sort">Drag to reorder</string>
     <string name="desc_restore_display">Restore item</string>
 
@@ -120,7 +124,14 @@
     <string name="menu_restore_all">Restore all</string>
     <string name="menu_hide_mishare">Hide Mi Share</string>
     <string name="menu_hide_direct_share">Hide Direct Share</string>
+    <string name="menu_shortcut_smart_clean">Smart clean</string>
     <string name="menu_instructions">Instructions</string>
+    <string name="dialog_shortcut_junk_title">Found %1$d entries to clean</string>
+    <string name="dialog_shortcut_junk_subtitle">Selected items will be hidden from app long-press menus</string>
+    <string name="shortcut_junk_uninstall">Uninstall bait</string>
+    <string name="shortcut_junk_clean">Cleaner promo</string>
+    <string name="shortcut_junk_promo">Promo / rewards</string>
+    <string name="toast_no_junk_shortcuts">No entries to clean</string>
     <string name="toast_no_apps_to_restore">No apps to restore</string>
     <string name="toast_no_apps_to_hide">No apps to hide</string>
 

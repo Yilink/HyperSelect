@@ -447,6 +447,31 @@ abstract class ManageListActivity : AppCompatActivity() {
 
     protected fun isListLoaded(): Boolean = loaded
 
+    protected fun currentVisibleItems(): List<TextActionItem> = visible.toList()
+
+    protected fun hideItems(targets: List<TextActionItem>) {
+        if (!loaded || targets.isEmpty()) return
+        val targetKeys = targets.mapTo(HashSet()) { it.componentName }
+        val toHide = visible.filter { it.componentName in targetKeys }
+        if (toHide.isEmpty()) return
+
+        val before = snapshot()
+        for (item in toHide.asReversed()) {
+            val idx = visible.indexOfFirst { it.componentName == item.componentName }
+            if (idx >= 0) {
+                visible.removeAt(idx)
+                if (enablePinnedSection && idx < pinnedCount) {
+                    pinnedCount = (pinnedCount - 1).coerceAtLeast(0)
+                }
+            }
+            item.isEnabled = false
+            hidden.add(0, item)
+        }
+        saveRules()
+        refreshRows()
+        showUndo(getString(R.string.undo_bulk_hidden, toHide.size), before)
+    }
+
     protected fun runInBackground(task: () -> Unit) {
         if (!executor.isShutdown) {
             executor.execute(task)
