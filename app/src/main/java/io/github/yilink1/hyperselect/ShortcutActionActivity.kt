@@ -5,6 +5,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.ApplicationInfo
 import android.content.pm.LauncherApps
 import android.content.pm.PackageManager
 import android.content.pm.ResolveInfo
@@ -232,7 +233,9 @@ class ShortcutActionActivity : ManageListActivity() {
         if (shortcuts.isEmpty()) return emptyList()
 
         val fallbackIcon = ContextCompat.getDrawable(this, R.drawable.ic_shortcut)!!
-        val appCache = HashMap<String, Pair<String, Drawable>>()
+        val appInfoCache = HashMap<String, ApplicationInfo?>()
+        val appNameCache = HashMap<String, String>()
+        val appIconCache = HashMap<String, Drawable>()
 
         return shortcuts.mapNotNull { info ->
             val pkg = info.`package` ?: return@mapNotNull null
@@ -249,25 +252,30 @@ class ShortcutActionActivity : ManageListActivity() {
             }
             shortcutInfoMap[key] = info
 
-            val app = appCache.getOrPut(pkg) {
-                runCatching {
-                    val ai = pm.getApplicationInfo(pkg, 0)
-                    Pair(ai.loadLabel(pm).toString(), ai.loadIcon(pm))
-                }.getOrNull() ?: Pair("", fallbackIcon)
+            val appInfo = appInfoCache.getOrPut(pkg) {
+                runCatching { pm.getApplicationInfo(pkg, 0) }.getOrNull()
+            }
+            val appName = appNameCache.getOrPut(pkg) {
+                runCatching { appInfo?.loadLabel(pm)?.toString() }.getOrNull().orEmpty()
             }
             val label = info.shortLabel?.toString()?.takeIf { it.isNotBlank() }
                 ?: info.longLabel?.toString()?.takeIf { it.isNotBlank() }
                 ?: info.id
 
+            // 仅在快捷入口本身没有独立图标时才懒加载应用图标兜底，避免为所有应用多做一次图标解码。
+            val icon = runCatching {
+                launcherApps.getShortcutIconDrawable(info, resources.displayMetrics.densityDpi)
+            }.getOrNull() ?: appIconCache.getOrPut(pkg) {
+                runCatching { appInfo?.loadIcon(pm) }.getOrNull() ?: fallbackIcon
+            }
+
             TextActionItem(
                 label = label,
                 packageName = pkg,
                 componentName = key,
-                icon = runCatching {
-                    launcherApps.getShortcutIconDrawable(info, resources.displayMetrics.densityDpi)
-                }.getOrNull() ?: app.second,
+                icon = icon,
                 isEnabled = !isBlacklisted,
-                appName = app.first
+                appName = appName
             )
         }
     }

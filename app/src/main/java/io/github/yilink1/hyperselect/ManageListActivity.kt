@@ -295,33 +295,39 @@ abstract class ManageListActivity : AppCompatActivity() {
         )
 
         val rawMap = LinkedHashMap<String, ScannedGroup>()
+        val seenProbes = HashSet<String>(infos.size)
         for (info in infos) {
             val cInfo = info.activityInfo ?: info.serviceInfo ?: continue
             val pkg = cInfo.packageName
             if (pkg == packageName) continue
 
             val component = android.content.ComponentName(pkg, cInfo.name).flattenToShortString()
+            // 多探针（如打开方式的 45 个 MIME 探针）会返回大量重复组件，先按组件+标签源去重，
+            // 避免重复调用 loadLabel / loadIcon 解码同一份图标。
+            val probeKey = "$component\u0000${info.labelRes}\u0000${info.nonLocalizedLabel}"
+            if (!seenProbes.add(probeKey)) continue
+
             val label = info.loadLabel(pm)?.toString()?.takeIf { it.isNotBlank() }
                 ?: cInfo.loadLabel(pm)?.toString()
                 ?: cInfo.name
-            // 磁贴图标直接从目标应用资源加载，避免 HyperOS 主题给非启动器图标套白色方底。
-            val rawTileIcon = if (isTileMode) runCatching {
-                val iconRes = info.iconResource.takeIf { it != 0 } ?: cInfo.iconResource
-                if (iconRes == 0) null
-                else pm.getResourcesForApplication(cInfo.applicationInfo).getDrawable(iconRes, null)
-            }.getOrNull() else null
-            val rawIcon = rawTileIcon
-                ?: runCatching { info.loadIcon(pm) }.getOrNull()
-                ?: runCatching { cInfo.loadIcon(pm) }.getOrNull()
-                ?: runCatching { cInfo.applicationInfo?.loadIcon(pm) }.getOrNull()
-                ?: androidx.core.content.ContextCompat.getDrawable(this, R.drawable.ic_tile_manage)!!
-            val icon = if (isTileMode) TileIconHelper.processTileIcon(this, rawIcon) else rawIcon
-            val appName = runCatching {
-                cInfo.applicationInfo?.loadLabel(pm)?.toString()
-            }.getOrNull()?.takeIf { it.isNotBlank() } ?: ""
 
             val groupKey = "$pkg\u0000$label"
             val group = rawMap.getOrPut(groupKey) {
+                // 磁贴图标直接从目标应用资源加载，避免 HyperOS 主题给非启动器图标套白色方底。
+                val rawTileIcon = if (isTileMode) runCatching {
+                    val iconRes = info.iconResource.takeIf { it != 0 } ?: cInfo.iconResource
+                    if (iconRes == 0) null
+                    else pm.getResourcesForApplication(cInfo.applicationInfo).getDrawable(iconRes, null)
+                }.getOrNull() else null
+                val rawIcon = rawTileIcon
+                    ?: runCatching { info.loadIcon(pm) }.getOrNull()
+                    ?: runCatching { cInfo.loadIcon(pm) }.getOrNull()
+                    ?: runCatching { cInfo.applicationInfo?.loadIcon(pm) }.getOrNull()
+                    ?: androidx.core.content.ContextCompat.getDrawable(this, R.drawable.ic_tile_manage)!!
+                val icon = if (isTileMode) TileIconHelper.processTileIcon(this, rawIcon) else rawIcon
+                val appName = runCatching {
+                    cInfo.applicationInfo?.loadLabel(pm)?.toString()
+                }.getOrNull()?.takeIf { it.isNotBlank() } ?: ""
                 ScannedGroup(label, pkg, component, icon, appName)
             }
             group.components.add(component)
