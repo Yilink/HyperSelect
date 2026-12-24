@@ -36,7 +36,6 @@ class MainHook : XposedModule() {
 
     companion object {
         private const val TAG = "HyperSelect"
-        private const val DEBUG = false
         private const val VOICE_ASSIST_PACKAGE = "com.miui.voiceassist"
         private const val AI_EDITOR_WAKE_UP = "xiaoai.supportAIEditorWakeUp"
         const val EXTRA_RAW_QUERY = "io.github.yilink1.hyperselect.EXTRA_RAW_QUERY"
@@ -120,11 +119,13 @@ class MainHook : XposedModule() {
         }
     }
 
-    override fun onModuleLoaded(param: ModuleLoadedParam) {
-        if (DEBUG) {
-            log(Log.INFO, TAG, "onModuleLoaded: process=${param.processName}, isSystemServer=${param.isSystemServer}")
+    private inline fun debugLog(message: () -> String) {
+        if (cachedRules?.debugLogging == true) {
+            log(Log.INFO, TAG, message())
         }
     }
+
+    override fun onModuleLoaded(param: ModuleLoadedParam) = Unit
 
     override fun onPackageReady(param: PackageReadyParam) {
         if (param.packageName == "com.android.intentresolver") {
@@ -142,6 +143,8 @@ class MainHook : XposedModule() {
         var getApplicationHooked = false
         var queryServicesHooked = false
         var shortcutsHooked = false
+        var pinShortcutHooked = false
+        var pinAppOpHooked = false
 
         // PHASE_THIRD_PARTY_APPS_CAN_START: application providers may now be started.
         runCatching {
@@ -181,6 +184,8 @@ class MainHook : XposedModule() {
 
             // 5. Hook LauncherAppsService -> filter shortcut list & serve full dump to this module
             shortcutsHooked = hookLauncherShortcuts(classLoader)
+            pinShortcutHooked = cachedPinShortcutHooked
+            pinAppOpHooked = cachedPinAppOpHooked
         }.onFailure {
             log(Log.ERROR, TAG, "Failed to hook system_server IPackageManagerBase on Android $sdkInt:\n${Log.getStackTraceString(it)}")
         }
@@ -189,7 +194,7 @@ class MainHook : XposedModule() {
         log(
             Log.INFO,
             TAG,
-            "HyperSelect initialized on Android $sdkInt | Hooks: [resolveIntent=$resolveHooked, queryIntent=$queryHooked, queryOptions=$queryOptionsHooked, queryServices=$queryServicesHooked, getPackageInfo=$getPackageHooked, getApplicationInfo=$getApplicationHooked, shortcuts=$shortcutsHooked]"
+            "HyperSelect initialized on Android $sdkInt | Hooks: [resolveIntent=$resolveHooked, queryIntent=$queryHooked, queryOptions=$queryOptionsHooked, queryServices=$queryServicesHooked, getPackageInfo=$getPackageHooked, getApplicationInfo=$getApplicationHooked, shortcuts=$shortcutsHooked, pinShortcut=$pinShortcutHooked, pinAppOp=$pinAppOpHooked]"
         )
     }
 
@@ -249,10 +254,14 @@ class MainHook : XposedModule() {
                 val ai = context.packageManager.getApplicationInfo("com.android.intentresolver", 0)
                 resolverAppId = ai.uid % 100000
             }
-            if (DEBUG) log(Log.INFO, TAG, "Rules updated async: blacklist=${config.blacklist.size}, order=${config.customOrder.size}, share=${config.shareBlacklist.size}, openWith=${config.openWithBlacklist.size}")
+            debugLog {
+                "Rules updated: blacklist=${config.blacklist.size}, order=${config.customOrder.size}, share=${config.shareBlacklist.size}, openWith=${config.openWithBlacklist.size}, shortcuts=${config.shortcutBlacklist.size}, tiles=${config.tileBlacklist.size}"
+            }
             true
         } catch (t: Throwable) {
-            if (DEBUG) log(Log.WARN, TAG, "Failed to refresh rules async: ${t.message}")
+            if (cachedRules?.debugLogging == true) {
+                log(Log.WARN, TAG, "Failed to refresh rules async: ${t.message}")
+            }
             false
         } finally {
             Binder.restoreCallingIdentity(token)
@@ -334,7 +343,7 @@ class MainHook : XposedModule() {
                 hook(resolveIntentMethod).intercept { chain ->
                     val intent = chain.args[0] as? Intent
                     if (HookPolicy.isEditorSearch(intent)) {
-                        if (DEBUG) log(Log.INFO, TAG, "Blocked Query resolveIntent: ${intent?.dataString}")
+                        debugLog { "Blocked editor search [resolveIntent]: ${intent?.dataString}" }
                         return@intercept null
                     }
                     chain.proceed()
@@ -369,7 +378,7 @@ class MainHook : XposedModule() {
 
                     // 1. Block fallback search
                     if (HookPolicy.isEditorSearch(intent)) {
-                        if (DEBUG) log(Log.INFO, TAG, "Blocked Query queryIntentActivities: ${intent?.dataString}")
+                        debugLog { "Blocked editor search [queryIntentActivities]: ${intent?.dataString}" }
                         return@intercept sliceConstructor.newInstance(emptyList<Any>())
                     }
 
@@ -431,7 +440,7 @@ class MainHook : XposedModule() {
 
                     // 1. Block fallback search
                     if (HookPolicy.isEditorSearch(intent)) {
-                        if (DEBUG) log(Log.INFO, TAG, "Blocked Query queryIntentActivityOptions: ${intent?.dataString}")
+                        debugLog { "Blocked editor search [queryIntentActivityOptions]: ${intent?.dataString}" }
                         return@intercept sliceConstructor.newInstance(emptyList<Any>())
                     }
 
@@ -501,6 +510,12 @@ class MainHook : XposedModule() {
                 filtered
             }
 
+            if (filtered.size != originalList.size || customOrder.isNotEmpty()) {
+                debugLog {
+                    "ProcessText applied: before=${originalList.size}, after=${filtered.size}, order=${customOrder.size}"
+                }
+            }
+
             // Create fresh ParceledListSlice with filtered & sorted list
             sliceConstructor.newInstance(resultList)
         }.getOrDefault(rawSlice)
@@ -535,9 +550,9 @@ class MainHook : XposedModule() {
                 else -> emptyList()
             }
 
-            val queryMsg = "Resolver query: action=$action, items=${originalList.size}, blacklist=${blacklist.size}, order=${customOrder.size}"
-            Log.i(TAG, queryMsg)
-            if (DEBUG) log(Log.INFO, TAG, queryMsg)
+            debugLog {
+                "Resolver query: action=$action, items=${originalList.size}, blacklist=${blacklist.size}, order=${customOrder.size}"
+            }
 
             if (blacklist.isEmpty() && customOrder.isEmpty()) return rawSlice
 
@@ -553,9 +568,7 @@ class MainHook : XposedModule() {
             }
 
             if (blacklist.isNotEmpty()) {
-                val filteredMsg = "Resolver filtered: before=${originalList.size}, after=${filtered.size}"
-                Log.i(TAG, filteredMsg)
-                if (DEBUG) log(Log.INFO, TAG, filteredMsg)
+                debugLog { "Resolver filtered: before=${originalList.size}, after=${filtered.size}" }
             }
 
             val resultList = if (customOrder.isNotEmpty()) {
@@ -599,9 +612,17 @@ class MainHook : XposedModule() {
                 ) return@intercept result
 
                 val original = result as? ApplicationInfo ?: return@intercept result
-                val metadata = original.metaData ?: return@intercept original
-                if (!metadata.getBoolean(AI_EDITOR_WAKE_UP)) return@intercept original
+                val metadata = original.metaData
+                if (metadata == null || !metadata.getBoolean(AI_EDITOR_WAKE_UP)) {
+                    debugLog {
+                        "[getApplicationInfo] Observed $VOICE_ASSIST_PACKAGE query (hasMetaData=${metadata != null}, flags=${chain.args[1]}) for pid=${Binder.getCallingPid()}, uid=${Binder.getCallingUid()} (not suppressed)"
+                    }
+                    return@intercept original
+                }
 
+                debugLog {
+                    "[getApplicationInfo] Suppressed $AI_EDITOR_WAKE_UP for pid=${Binder.getCallingPid()}, uid=${Binder.getCallingUid()}, flags=${chain.args[1]}"
+                }
                 // MiuixEditor reads this flag before adding the item in the host app.
                 // Copy the result so the package manager's own metadata stays intact.
                 ApplicationInfo(original).apply {
@@ -714,7 +735,6 @@ class MainHook : XposedModule() {
                     }
                     chain.proceed()
                 }
-                log(Log.INFO, TAG, "Successfully hooked LauncherAppsImpl ensureShortcutPermission")
             } else {
                 log(Log.WARN, TAG, "ensureShortcutPermission(String) not found")
             }
@@ -739,7 +759,6 @@ class MainHook : XposedModule() {
                     }
                     chain.proceed()
                 }
-                log(Log.INFO, TAG, "Successfully hooked ShortcutService hasShortcutHostPermission")
             }
 
             // 兜底：部分版本会把校验下沉到 ShortcutService 自己，(callingPackage, userId, callingPid, callingUid)
@@ -758,7 +777,6 @@ class MainHook : XposedModule() {
                     }
                     chain.proceed()
                 }
-                log(Log.INFO, TAG, "Successfully hooked ShortcutService.hasShortcutHostPermission")
             }
 
             // 允许本模块在「快捷入口」页为其它应用的 ShortcutInfo 发起原生固定到桌面请求。
@@ -781,13 +799,12 @@ class MainHook : XposedModule() {
                     }
                     chain.proceed()
                 }
-                log(Log.INFO, TAG, "Successfully hooked ShortcutService.verifyShortcutInfoPackage")
             }
 
             if (serviceClass != null) {
-                hookRequestPinShortcut(serviceClass)
+                cachedPinShortcutHooked = hookRequestPinShortcut(serviceClass)
             }
-            hookInstallShortcutAppOp(classLoader)
+            cachedPinAppOpHooked = hookInstallShortcutAppOp(classLoader)
 
             val queryWrapperClass = runCatching {
                 Class.forName("android.content.pm.ShortcutQueryWrapper", false, classLoader)
@@ -819,7 +836,6 @@ class MainHook : XposedModule() {
                     if (blacklist.isEmpty()) return@intercept raw
                     filterShortcuts(raw, getListMethod, sliceConstructor, blacklist, "ShortcutService", callerUid)
                 }
-                log(Log.INFO, TAG, "Successfully hooked ShortcutService getShortcuts")
             } else {
                 log(Log.WARN, TAG, "ShortcutService.getShortcuts not found")
             }
@@ -841,7 +857,6 @@ class MainHook : XposedModule() {
                 if (blacklist.isEmpty()) return@intercept raw
                 filterShortcuts(raw, getListMethod, sliceConstructor, blacklist, "LauncherApps", callerUid)
             }
-            log(Log.INFO, TAG, "Successfully hooked LauncherAppsService getShortcuts")
             true
         }.onFailure {
             log(Log.WARN, TAG, "Failed to hook LauncherApps shortcuts: ${Log.getStackTraceString(it)}")
@@ -851,7 +866,13 @@ class MainHook : XposedModule() {
     @Volatile
     private var cachedRequestPinItemMethod: Method? = null
 
-    private fun hookRequestPinShortcut(serviceClass: Class<*>) {
+    @Volatile
+    private var cachedPinShortcutHooked = false
+
+    @Volatile
+    private var cachedPinAppOpHooked = false
+
+    private fun hookRequestPinShortcut(serviceClass: Class<*>): Boolean {
         val methods = serviceClass.declaredMethods.filter { m ->
             m.name == "requestPinShortcut" &&
                 m.parameterTypes.size in 4..5 &&
@@ -862,7 +883,7 @@ class MainHook : XposedModule() {
         }
         if (methods.isEmpty()) {
             log(Log.WARN, TAG, "ShortcutService.requestPinShortcut not found")
-            return
+            return false
         }
 
         val lockField = findFieldInHierarchy(serviceClass, "mServiceLock")
@@ -941,7 +962,7 @@ class MainHook : XposedModule() {
                     if (!pinned && grant != null && pendingPinGrant === grant) {
                         pendingPinGrant = null
                     }
-                    log(Log.INFO, TAG, "Proxy requestPinShortcut pkg=${shortcut.`package`} id=${shortcut.id} result=$pinned")
+                    debugLog { "Proxy requestPinShortcut pkg=${shortcut.`package`} id=${shortcut.id} result=$pinned" }
                     if (future != null) {
                         completeAndroidFuture(future, pinned.toString())
                         return@intercept null
@@ -962,7 +983,7 @@ class MainHook : XposedModule() {
                 }
             }
         }
-        log(Log.INFO, TAG, "Successfully hooked ShortcutService.requestPinShortcut (${methods.size} overload(s))")
+        return true
     }
 
     private fun findFieldInHierarchy(clazz: Class<*>, name: String): Field? {
@@ -1001,8 +1022,8 @@ class MainHook : XposedModule() {
         return pkg == grant.pkg && uid / 100_000 == grant.userId
     }
 
-    private fun hookInstallShortcutAppOp(classLoader: ClassLoader) {
-        runCatching {
+    private fun hookInstallShortcutAppOp(classLoader: ClassLoader): Boolean {
+        return runCatching {
             val appOpsClass = Class.forName("com.android.server.appop.AppOpsService", false, classLoader)
             val syncNotedClass = Class.forName("android.app.SyncNotedAppOp", false, classLoader)
             val syncCtor = syncNotedClass.getDeclaredConstructor(
@@ -1052,7 +1073,7 @@ class MainHook : XposedModule() {
                     val uid = chain.args[1] as? Int ?: return@intercept chain.proceed()
                     val pkg = chain.args[2] as? String
                     if (isPendingPinAllowed(code, uid, pkg)) {
-                        log(Log.INFO, TAG, "Allowed transient MIUIOP(10017) [$methodName] for $pkg")
+                        debugLog { "Allowed transient MIUIOP(10017) [$methodName] for $pkg" }
                         return@intercept 0 // AppOpsManager.MODE_ALLOWED
                     }
                     chain.proceed()
@@ -1074,17 +1095,17 @@ class MainHook : XposedModule() {
                             log(Log.WARN, TAG, "Failed to construct SyncNotedAppOp for $pkg", it)
                         }.getOrNull()
                         if (allowed != null) {
-                            log(Log.INFO, TAG, "Allowed transient MIUIOP(10017) [$methodName] for $pkg")
+                            debugLog { "Allowed transient MIUIOP(10017) [$methodName] for $pkg" }
                             return@intercept allowed
                         }
                     }
                     chain.proceed()
                 }
             }
-            log(Log.INFO, TAG, "Successfully hooked AppOpsService MIUIOP(10017): check=${checkTargets.size}, note=${noteTargets.size}")
+            checkTargets.isNotEmpty() || noteTargets.isNotEmpty()
         }.onFailure {
             log(Log.WARN, TAG, "Failed to hook AppOpsService for MIUIOP(10017)", it)
-        }
+        }.getOrDefault(false)
     }
 
 
@@ -1119,7 +1140,7 @@ class MainHook : XposedModule() {
             // 快捷方式允许「全部隐藏」：应用只挂了一条快捷方式时，隐藏它就等于清空，
             // 但这正是用户的意图，不能像选择器那样回退（否则单条快捷方式永远藏不掉）。
             if (filtered.size == original.size) return rawSlice
-            if (DEBUG) log(Log.INFO, TAG, "Shortcuts filtered [$sourceTag]: before=${original.size}, after=${filtered.size}")
+            debugLog { "Shortcuts filtered [$sourceTag]: before=${original.size}, after=${filtered.size}" }
             sliceConstructor.newInstance(filtered)
         }.getOrDefault(rawSlice)
     }
@@ -1154,7 +1175,7 @@ class MainHook : XposedModule() {
                 }
                 chain.proceed()
             }
-            log(Log.INFO, TAG, "SettingsProvider hook installed for sysui_qs_tiles")
+            debugLog { "SettingsProvider hook installed for sysui_qs_tiles" }
             true
         }.onFailure {
             log(Log.WARN, TAG, "Failed to hook SettingsProvider", it)
@@ -1219,12 +1240,20 @@ class MainHook : XposedModule() {
             log(Log.WARN, TAG, "Failed to write sysui_qs_tiles: ${it.javaClass.simpleName}")
         }.getOrDefault(false)
         val verified = written && readQsTiles(context).getOrNull() == updated
-        log(
-            if (verified) Log.INFO else Log.WARN, TAG,
-            "Quick settings $method verified=$verified " +
-                "before=${current?.split(',')?.count { it.isNotBlank() } ?: "unset"} " +
-                "requested=${updated.split(',').count { it.isNotBlank() }}"
-        )
+        if (!verified) {
+            log(
+                Log.WARN, TAG,
+                "Quick settings $method verified=false " +
+                    "before=${current?.split(',')?.count { it.isNotBlank() } ?: "unset"} " +
+                    "requested=${updated.split(',').count { it.isNotBlank() }}"
+            )
+        } else {
+            debugLog {
+                "Quick settings $method verified=true " +
+                    "before=${current?.split(',')?.count { it.isNotBlank() } ?: "unset"} " +
+                    "requested=${updated.split(',').count { it.isNotBlank() }}"
+            }
+        }
         return verified
     }
 
@@ -1267,14 +1296,14 @@ class MainHook : XposedModule() {
                         if (flags == 0L) {
                             val original = proceed() as? PackageInfo
                             val result = original?.let { HookPolicy.copyPackageInfo(it) } ?: return original
-                            if (rules.debugLogging) {
-                                log(Log.INFO, TAG, "[$methodName] Spoofing notes versionCode to 1L for pid=$callingPid, uid=$callingUid, flags=$flags")
+                            debugLog {
+                                "[$methodName] Spoofing notes versionCode to 1L for pid=$callingPid, uid=$callingUid, flags=$flags"
                             }
                             result.longVersionCode = 1L
                             return result
                         } else {
-                            if (rules.debugLogging) {
-                                log(Log.INFO, TAG, "[$methodName] Observed notes query with flags=$flags for pid=$callingPid, uid=$callingUid (not spoofed)")
+                            debugLog {
+                                "[$methodName] Observed notes query with flags=$flags for pid=$callingPid, uid=$callingUid (not spoofed)"
                             }
                         }
                     }
@@ -1332,6 +1361,15 @@ class MainHook : XposedModule() {
     @Volatile
     private var latestIntentResolverAction: String? = null
 
+    @Volatile
+    private var resolverDebugLogging: Boolean = false
+
+    @Volatile
+    private var resolverHooksSummary: String? = null
+
+    @Volatile
+    private var resolverHooksSummaryLogged: Boolean = false
+
     // 点「总是」时，intentresolver 会把弹窗的候选存成 PreferredActivity 的 set，之后系统拿【未过滤】
     // 的候选做 sameSet 校验。sortTargetsList 把隐藏的应用从列表里删了，存下去的 set 就缺了它们，
     // 「总是」会被系统丢弃。这里记下 VIEW 弹窗里被我们删掉的组件，保存「总是」时补回 set。
@@ -1369,6 +1407,18 @@ class MainHook : XposedModule() {
         }
 
     private fun hookIntentResolver(classLoader: ClassLoader) {
+        var processSortedListHooked = false
+        var miuiGridHooked = false
+        var chooser2Hooked = false
+        var controllerSortHooked = false
+        var preferredHookedCount = 0
+        var miShareRowHooked = false
+        var miShareAvailHooked = false
+        var shortcutLoaderCount = 0
+        var gridStubInitHooked = false
+        var directShareRowHooked = false
+        var serviceTargetRowHooked = false
+
         // 1. Hook ResolverListAdapter.processSortedList
         runCatching {
             val adapterClass = Class.forName("com.android.intentresolver.ResolverListAdapter", false, classLoader)
@@ -1405,11 +1455,11 @@ class MainHook : XposedModule() {
                         }
                         sortTargetsList(context, action, list, "processSortedList")
                     }.onFailure {
-                        Log.e(TAG, "Failed in processSortedList sort hook: ${it.message}", it)
+                        log(Log.ERROR, TAG, "Failed in processSortedList sort hook: ${it.message}", it)
                     }
                     chain.proceed()
                 }
-                log(Log.INFO, TAG, "Successfully hooked com.android.intentresolver.ResolverListAdapter.processSortedList")
+                processSortedListHooked = true
             }
         }.onFailure {
             log(Log.WARN, TAG, "Failed to hook processSortedList:\n${Log.getStackTraceString(it)}")
@@ -1429,11 +1479,11 @@ class MainHook : XposedModule() {
                         val action = latestIntentResolverAction ?: Intent.ACTION_SEND
                         sortTargetsList(null, action, list, "MiuiChooserGrid")
                     }.onFailure {
-                        Log.e(TAG, "Failed in MiuiChooserGrid onPostExecute hook: ${it.message}", it)
+                        log(Log.ERROR, TAG, "Failed in MiuiChooserGrid onPostExecute hook: ${it.message}", it)
                     }
                     chain.proceed()
                 }
-                log(Log.INFO, TAG, "Successfully hooked MiuiChooserGridAdapter\$UpdateListTask.onPostExecute")
+                miuiGridHooked = true
             }
         }.onFailure {
             log(Log.WARN, TAG, "Failed to hook MiuiChooserGridAdapter:\n${Log.getStackTraceString(it)}")
@@ -1455,16 +1505,14 @@ class MainHook : XposedModule() {
                         val action = latestIntentResolverAction ?: Intent.ACTION_SEND
                         sortTargetsList(null, action, list, "ChooserListAdapter2")
                     }.onFailure {
-                        Log.e(TAG, "Failed in ChooserListAdapter\$2 onPostExecute hook: ${it.message}", it)
+                        log(Log.ERROR, TAG, "Failed in ChooserListAdapter\$2 onPostExecute hook: ${it.message}", it)
                     }
                     chain.proceed()
                 }
-                log(Log.INFO, TAG, "Successfully hooked ChooserListAdapter\$2.onPostExecute")
+                chooser2Hooked = true
             }
         }.onFailure {
-            if (it is ClassNotFoundException) {
-                if (DEBUG) log(Log.INFO, TAG, "ChooserListAdapter\$2 absent; legacy hook skipped")
-            } else {
+            if (it !is ClassNotFoundException) {
                 log(Log.WARN, TAG, "Failed to hook ChooserListAdapter\$2:\n${Log.getStackTraceString(it)}")
             }
         }
@@ -1503,11 +1551,11 @@ class MainHook : XposedModule() {
                         }
                         sortTargetsList(context, action, targets, "ResolverListController.sort")
                     }.onFailure {
-                        Log.e(TAG, "Failed in ResolverListController.sort hook: ${it.message}", it)
+                        log(Log.ERROR, TAG, "Failed in ResolverListController.sort hook: ${it.message}", it)
                     }
                     result
                 }
-                log(Log.INFO, TAG, "Successfully hooked com.android.intentresolver.ResolverListController.sort")
+                controllerSortHooked = true
             }
         }.onFailure {
             log(Log.WARN, TAG, "Failed to hook ResolverListController:\n${Log.getStackTraceString(it)}")
@@ -1532,7 +1580,9 @@ class MainHook : XposedModule() {
                                 @Suppress("UNCHECKED_CAST")
                                 val set = chain.args[setParamIndex] as? Array<ComponentName> ?: return@runCatching null
                                 val extra = takeRemovedViewTargets().filter { it !in set }
-                                Log.i(TAG, "${addMethod.name}: set=${set.size}, restoring=${extra.map { it.flattenToShortString() }}")
+                                if (resolverDebugLogging) {
+                                    log(Log.INFO, TAG, "${addMethod.name}: set=${set.size}, restoring=${extra.map { it.flattenToShortString() }}")
+                                }
                                 if (extra.isEmpty()) null else arrayOf(*set, *extra.toTypedArray())
                             }.getOrNull()
 
@@ -1551,9 +1601,8 @@ class MainHook : XposedModule() {
                 }
             }
 
-            if (hookedCount > 0) {
-                log(Log.INFO, TAG, "Successfully hooked ApplicationPackageManager preferredActivity methods ($hookedCount methods: ${addMethods.map { it.name }})")
-            } else {
+            preferredHookedCount = hookedCount
+            if (hookedCount == 0) {
                 log(Log.WARN, TAG, "ApplicationPackageManager preferredActivity methods with ComponentName[] not found")
             }
         }.onFailure {
@@ -1582,7 +1631,7 @@ class MainHook : XposedModule() {
                     }
                     if (hide) 0 else chain.proceed()
                 }
-                log(Log.INFO, TAG, "Successfully hooked MiuiChooserGridAdapter.getMiShareRowCount")
+                miShareRowHooked = true
             }
         }.onFailure {
             log(Log.WARN, TAG, "Failed to hook MiuiChooserGridAdapter.getMiShareRowCount:\n${Log.getStackTraceString(it)}")
@@ -1603,7 +1652,7 @@ class MainHook : XposedModule() {
                     val cacheKey = ctx as? android.app.Activity
                     if (shouldHideMiShare(cacheKey) { ctx }) false else chain.proceed()
                 }
-                log(Log.INFO, TAG, "Successfully hooked MiShareConnectivity.isAvailable")
+                miShareAvailHooked = true
             }
         }.onFailure {
             log(Log.WARN, TAG, "Failed to hook MiShareConnectivity.isAvailable:\n${Log.getStackTraceString(it)}")
@@ -1620,9 +1669,7 @@ class MainHook : XposedModule() {
                     if (refreshHideDirectShare(ctx)) null else chain.proceed()
                 }
             }
-            if (createLoaderMethods.isNotEmpty()) {
-                log(Log.INFO, TAG, "Successfully hooked ChooserActivity.createShortcutLoader (${createLoaderMethods.size})")
-            }
+            shortcutLoaderCount = createLoaderMethods.size
         }.onFailure {
             log(Log.WARN, TAG, "Failed to hook ChooserActivity.createShortcutLoader:\n${Log.getStackTraceString(it)}")
         }
@@ -1653,7 +1700,7 @@ class MainHook : XposedModule() {
                     refreshHideDirectShare(ctx)
                     chain.proceed()
                 }
-                log(Log.INFO, TAG, "Successfully hooked ChooserGridAdapterStubImpl.init")
+                gridStubInitHooked = true
             }
         }.onFailure {
             log(Log.WARN, TAG, "Failed to hook ChooserGridAdapterStubImpl.init:\n${Log.getStackTraceString(it)}")
@@ -1681,7 +1728,7 @@ class MainHook : XposedModule() {
                     }
                     if (hide) 0 else chain.proceed()
                 }
-                log(Log.INFO, TAG, "Successfully hooked MiuiChooserGridAdapter.getDirectShareRowCount")
+                directShareRowHooked = true
             }
         }.onFailure {
             log(Log.WARN, TAG, "Failed to hook MiuiChooserGridAdapter.getDirectShareRowCount:\n${Log.getStackTraceString(it)}")
@@ -1697,11 +1744,14 @@ class MainHook : XposedModule() {
                 hook(serviceRowMethod).intercept { chain ->
                     if (shouldHideDirectShare { null }) 0 else chain.proceed()
                 }
-                log(Log.INFO, TAG, "Successfully hooked ChooserGridAdapter.getServiceTargetRowCount")
+                serviceTargetRowHooked = true
             }
         }.onFailure {
             log(Log.WARN, TAG, "Failed to hook ChooserGridAdapter.getServiceTargetRowCount:\n${Log.getStackTraceString(it)}")
         }
+
+        resolverHooksSummary = "IntentResolver hooks: [processSortedList=$processSortedListHooked, miuiGrid=$miuiGridHooked, chooser2=$chooser2Hooked, sort=$controllerSortHooked, preferred=$preferredHookedCount, miShareRow=$miShareRowHooked, miShareAvail=$miShareAvailHooked, shortcutLoader=$shortcutLoaderCount, gridStubInit=$gridStubInitHooked, directShareRow=$directShareRowHooked, serviceTargetRow=$serviceTargetRowHooked]"
+        resolverHooksSummaryLogged = false
     }
 
     private fun refreshHideDirectShare(context: Context?): Boolean {
@@ -1747,7 +1797,15 @@ class MainHook : XposedModule() {
         }.getOrNull()
 
         val json = bundle?.getString(ConfigProvider.EXTRA_RULES_JSON)
-        return RuleConfig.fromJson(json)
+        return RuleConfig.fromJson(json).also { config ->
+            resolverDebugLogging = config.debugLogging
+            if (config.debugLogging && !resolverHooksSummaryLogged) {
+                resolverHooksSummary?.let { summary ->
+                    resolverHooksSummaryLogged = true
+                    log(Log.INFO, TAG, summary)
+                }
+            }
+        }
     }
 
     private fun sortTargetsList(
@@ -1793,8 +1851,8 @@ class MainHook : XposedModule() {
                 }
                 hit
             }
-            if (targets.size != beforeCount) {
-                Log.i(TAG, "IntentResolver blacklist filtered [$sourceTag]: before=$beforeCount, after=${targets.size}")
+            if (targets.size != beforeCount && config.debugLogging) {
+                log(Log.INFO, TAG, "IntentResolver blacklist filtered [$sourceTag]: before=$beforeCount, after=${targets.size}")
             }
         }
         // 记录打开方式（VIEW）弹窗中被隐藏的组件，用于在点「总是」时补回 set（用后即清）
@@ -1822,9 +1880,10 @@ class MainHook : XposedModule() {
             }
 
             targets.sortWith(compareBy { rankMap[it] ?: Int.MAX_VALUE })
-            val top3 = targets.take(3).mapNotNull { extractTargetInfo(it)?.first }
-            Log.i(TAG, "IntentResolver sort applied [$sourceTag]: action=$effectiveAction, customOrderSize=${customOrder.size}, targetsCount=${targets.size}, top3=$top3")
-            if (DEBUG) log(Log.INFO, TAG, "IntentResolver sort applied [$sourceTag]: action=$effectiveAction, targetsCount=${targets.size}")
+            if (config.debugLogging) {
+                val top3 = targets.take(3).mapNotNull { extractTargetInfo(it)?.first }
+                log(Log.INFO, TAG, "IntentResolver sort applied [$sourceTag]: action=$effectiveAction, customOrderSize=${customOrder.size}, targetsCount=${targets.size}, top3=$top3")
+            }
         }
     }
 
