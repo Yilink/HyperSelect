@@ -1025,13 +1025,21 @@ class MainHook : XposedModule() {
     private fun hookInstallShortcutAppOp(classLoader: ClassLoader): Boolean {
         return runCatching {
             val appOpsClass = Class.forName("com.android.server.appop.AppOpsService", false, classLoader)
-            val syncNotedClass = Class.forName("android.app.SyncNotedAppOp", false, classLoader)
-            val syncCtor = syncNotedClass.getDeclaredConstructor(
-                Int::class.javaPrimitiveType,
-                Int::class.javaPrimitiveType,
-                String::class.java,
-                String::class.java
-            ).apply { isAccessible = true }
+            val syncNotedClass = runCatching {
+                Class.forName("android.app.SyncNotedAppOp", false, classLoader)
+            }.getOrNull()
+            val syncCtor = syncNotedClass?.let { cls ->
+                runCatching {
+                    cls.getDeclaredConstructor(
+                        Int::class.javaPrimitiveType,
+                        Int::class.javaPrimitiveType,
+                        String::class.java,
+                        String::class.java
+                    ).apply { isAccessible = true }
+                }.onFailure {
+                    log(Log.WARN, TAG, "SyncNotedAppOp(int, int, String, String) not found, noteOperation hook skipped", it)
+                }.getOrNull()
+            }
 
             // 优先只挂汇流点 checkOperationImpl / noteOperationImpl，避免热路径被多层重复拦截；
             // 若部分 ROM 改名导致找不到 *Impl，再退回到公开 Binder 入口。
@@ -1054,15 +1062,19 @@ class MainHook : XposedModule() {
                 }
             }
 
-            val noteTargets = allMethods.filter {
-                it.name == "noteOperationImpl" && it.returnType == syncNotedClass &&
-                    it.parameterTypes.size >= 4 && it.parameterTypes[3] == String::class.java
-            }.ifEmpty {
+            val noteTargets = if (syncNotedClass != null && syncCtor != null) {
                 allMethods.filter {
-                    it.name in setOf("noteOperation", "noteOperationForDevice") &&
-                        it.returnType == syncNotedClass &&
+                    it.name == "noteOperationImpl" && it.returnType == syncNotedClass &&
                         it.parameterTypes.size >= 4 && it.parameterTypes[3] == String::class.java
+                }.ifEmpty {
+                    allMethods.filter {
+                        it.name in setOf("noteOperation", "noteOperationForDevice") &&
+                            it.returnType == syncNotedClass &&
+                            it.parameterTypes.size >= 4 && it.parameterTypes[3] == String::class.java
+                    }
                 }
+            } else {
+                emptyList()
             }
 
             for (m in checkTargets) {
@@ -1080,26 +1092,29 @@ class MainHook : XposedModule() {
                 }
             }
 
-            for (m in noteTargets) {
-                val methodName = m.name
-                hook(m).intercept { chain ->
-                    val code = chain.args[0] as? Int ?: return@intercept chain.proceed()
-                    if (code != MIUI_OP_INSTALL_SHORTCUT) return@intercept chain.proceed()
-                    val uid = chain.args[1] as? Int ?: return@intercept chain.proceed()
-                    val pkg = chain.args[2] as? String
-                    if (isPendingPinAllowed(code, uid, pkg)) {
-                        val attrTag = chain.args[3] as? String
-                        val allowed = runCatching {
-                            syncCtor.newInstance(0, code, attrTag, pkg)
-                        }.onFailure {
-                            log(Log.WARN, TAG, "Failed to construct SyncNotedAppOp for $pkg", it)
-                        }.getOrNull()
-                        if (allowed != null) {
-                            debugLog { "Allowed transient MIUIOP(10017) [$methodName] for $pkg" }
-                            return@intercept allowed
+            val ctor = syncCtor
+            if (ctor != null) {
+                for (m in noteTargets) {
+                    val methodName = m.name
+                    hook(m).intercept { chain ->
+                        val code = chain.args[0] as? Int ?: return@intercept chain.proceed()
+                        if (code != MIUI_OP_INSTALL_SHORTCUT) return@intercept chain.proceed()
+                        val uid = chain.args[1] as? Int ?: return@intercept chain.proceed()
+                        val pkg = chain.args[2] as? String
+                        if (isPendingPinAllowed(code, uid, pkg)) {
+                            val attrTag = chain.args[3] as? String
+                            val allowed = runCatching {
+                                ctor.newInstance(0, code, attrTag, pkg)
+                            }.onFailure {
+                                log(Log.WARN, TAG, "Failed to construct SyncNotedAppOp for $pkg", it)
+                            }.getOrNull()
+                            if (allowed != null) {
+                                debugLog { "Allowed transient MIUIOP(10017) [$methodName] for $pkg" }
+                                return@intercept allowed
+                            }
                         }
+                        chain.proceed()
                     }
-                    chain.proceed()
                 }
             }
             checkTargets.isNotEmpty() || noteTargets.isNotEmpty()
@@ -1449,11 +1464,11 @@ class MainHook : XposedModule() {
                         val adapter = chain.thisObject
                         val context = mContextField?.get(adapter) as? Context
                         val targetIntent = mTargetIntentField?.get(adapter) as? Intent
-                        val action = targetIntent?.action
+                        val action = unwrapIntentAction(targetIntent)
                         if (!action.isNullOrBlank()) {
                             latestIntentResolverAction = action
                         }
-                        sortTargetsList(context, action, list, "processSortedList")
+                        sortTargetsList(context, action, latestIntentResolverAction, list, "processSortedList")
                     }.onFailure {
                         log(Log.ERROR, TAG, "Failed in processSortedList sort hook: ${it.message}", it)
                     }
@@ -1476,8 +1491,8 @@ class MainHook : XposedModule() {
                     runCatching {
                         @Suppress("UNCHECKED_CAST")
                         val list = chain.args[0] as? MutableList<Any> ?: return@runCatching
-                        val action = latestIntentResolverAction ?: Intent.ACTION_SEND
-                        sortTargetsList(null, action, list, "MiuiChooserGrid")
+                        val fallbackAction = latestIntentResolverAction ?: Intent.ACTION_SEND
+                        sortTargetsList(null, null, fallbackAction, list, "MiuiChooserGrid")
                     }.onFailure {
                         log(Log.ERROR, TAG, "Failed in MiuiChooserGrid onPostExecute hook: ${it.message}", it)
                     }
@@ -1502,8 +1517,8 @@ class MainHook : XposedModule() {
                     runCatching {
                         @Suppress("UNCHECKED_CAST")
                         val list = chain.args[0] as? MutableList<Any> ?: return@runCatching
-                        val action = latestIntentResolverAction ?: Intent.ACTION_SEND
-                        sortTargetsList(null, action, list, "ChooserListAdapter2")
+                        val fallbackAction = latestIntentResolverAction ?: Intent.ACTION_SEND
+                        sortTargetsList(null, null, fallbackAction, list, "ChooserListAdapter2")
                     }.onFailure {
                         log(Log.ERROR, TAG, "Failed in ChooserListAdapter\$2 onPostExecute hook: ${it.message}", it)
                     }
@@ -1545,11 +1560,11 @@ class MainHook : XposedModule() {
                         val controller = chain.thisObject
                         val context = mContextField?.get(controller) as? Context
                         val targetIntent = mTargetIntentField?.get(controller) as? Intent
-                        val action = targetIntent?.action
+                        val action = unwrapIntentAction(targetIntent)
                         if (!action.isNullOrBlank()) {
                             latestIntentResolverAction = action
                         }
-                        sortTargetsList(context, action, targets, "ResolverListController.sort")
+                        sortTargetsList(context, action, latestIntentResolverAction, targets, "ResolverListController.sort")
                     }.onFailure {
                         log(Log.ERROR, TAG, "Failed in ResolverListController.sort hook: ${it.message}", it)
                     }
@@ -1808,28 +1823,49 @@ class MainHook : XposedModule() {
         }
     }
 
+    private fun unwrapIntentAction(intent: Intent?): String? {
+        val action = intent?.action?.takeIf { it.isNotBlank() } ?: return null
+        if (action == Intent.ACTION_CHOOSER) {
+            @Suppress("DEPRECATION")
+            val inner = intent.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)
+            return inner?.action?.takeIf { it.isNotBlank() }
+        }
+        return action
+    }
+
+    private fun resolveEffectiveAction(
+        authoritativeAction: String?,
+        fallbackAction: String?,
+        targets: List<Any>
+    ): String? {
+        if (!authoritativeAction.isNullOrBlank()) return authoritativeAction
+        // MIUI 网格的 onPostExecute 钩子拿不到 mTargetIntent，直接统计条目自身 TargetIntent 的主 action，
+        // 避免跨弹窗缓存残留（VIEW/SEND 串用）或单个 EXTRA_INITIAL_INTENTS 附加条目覆盖真实 action。
+        val counts = LinkedHashMap<String, Int>()
+        for (item in targets) {
+            val intent = runCatching {
+                item.javaClass.getMethod("getTargetIntent").invoke(item) as? Intent
+            }.getOrNull() ?: continue
+            val act = unwrapIntentAction(intent) ?: continue
+            counts[act] = (counts[act] ?: 0) + 1
+        }
+        if (counts.isEmpty()) return fallbackAction
+        val maxCount = counts.values.max()
+        val topActions = counts.filterValues { it == maxCount }.keys
+        return if (fallbackAction != null && fallbackAction in topActions) fallbackAction else topActions.first()
+    }
+
     private fun sortTargetsList(
         context: Context?,
-        actionHint: String?,
+        authoritativeAction: String?,
+        fallbackAction: String?,
         targets: MutableList<Any>,
         sourceTag: String
     ) {
         if (targets.isEmpty()) return
         val config = readResolverRules(context) ?: return
 
-        // MIUI 网格的 onPostExecute 钩子拿不到 Intent，只能依赖 processSortedList / sort 写入的全局缓存。
-        // 缓存缺失或仍是上一次弹窗的值时，VIEW 会被当成 SEND，打开方式规则串到分享规则上。
-        // 这里直接向条目自身的 TargetIntent 兜底取一次，不依赖任何跨钩子的状态。
-        var effectiveAction = actionHint
-        if (effectiveAction != Intent.ACTION_VIEW) {
-            for (item in targets) {
-                val intent = runCatching {
-                    item.javaClass.getMethod("getTargetIntent").invoke(item) as? Intent
-                }.getOrNull() ?: continue
-                if (!intent.action.isNullOrBlank()) effectiveAction = intent.action
-                if (effectiveAction == Intent.ACTION_VIEW) break
-            }
-        }
+        val effectiveAction = resolveEffectiveAction(authoritativeAction, fallbackAction, targets)
 
         val blacklist = when (effectiveAction) {
             Intent.ACTION_VIEW -> config.openWithBlacklist
