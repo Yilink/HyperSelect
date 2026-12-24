@@ -25,10 +25,12 @@ class TileBackupActivity : AppCompatActivity() {
             val backups = TileBackupStore.loadBackups(this)
             val json = TileBackupStore.exportToJson(backups)
             val success = runCatching {
-                contentResolver.openOutputStream(uri)?.use { os ->
+                val stream = runCatching { contentResolver.openOutputStream(uri, "wt") }.getOrNull()
+                    ?: contentResolver.openOutputStream(uri)
+                stream?.use { os ->
                     os.write(json.toByteArray(Charsets.UTF_8))
-                }
-                true
+                    true
+                } == true
             }.getOrDefault(false)
             if (success) {
                 Toast.makeText(this, R.string.toast_export_success, Toast.LENGTH_SHORT).show()
@@ -88,11 +90,11 @@ class TileBackupActivity : AppCompatActivity() {
             showPopupMenu(
                 v,
                 listOf(
-                    Pair(getString(R.string.action_import)) {
-                        importFileLauncher.launch(arrayOf("application/json", "text/*", "*/*"))
-                    },
                     Pair(getString(R.string.action_export)) {
                         exportAllSnapshots()
+                    },
+                    Pair(getString(R.string.action_import)) {
+                        importFileLauncher.launch(arrayOf("application/json", "text/*", "*/*"))
                     }
                 )
             )

@@ -1,12 +1,19 @@
 package io.github.yilink1.hyperselect
 
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import android.view.View
 import android.widget.ScrollView
 import android.widget.TextView
+import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
+import java.io.ByteArrayOutputStream
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 class MainActivity : AppCompatActivity() {
 
@@ -17,6 +24,41 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvOpenWithActionBadge: TextView
     private lateinit var tvShortcutActionBadge: TextView
     private lateinit var tvTileActionBadge: TextView
+
+    private val exportConfigLauncher = registerForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri == null) return@registerForActivityResult
+        val config = RuleStore.load(this)
+        val tileBackups = TileBackupStore.loadBackups(this)
+        val json = ConfigBackup.exportToJson(config, tileBackups)
+        val success = runCatching {
+            val stream = runCatching { contentResolver.openOutputStream(uri, "wt") }.getOrNull()
+                ?: contentResolver.openOutputStream(uri)
+            stream?.use { os ->
+                os.write(json.toByteArray(Charsets.UTF_8))
+                true
+            } == true
+        }.getOrDefault(false)
+        Toast.makeText(
+            this,
+            if (success) R.string.toast_config_export_success else R.string.toast_export_failed,
+            Toast.LENGTH_SHORT
+        ).show()
+    }
+
+    private val importConfigLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri == null) return@registerForActivityResult
+        val json = readUtf8TextBounded(uri)
+        val data = json?.let { ConfigBackup.importFromJson(it, getString(R.string.snapshot_unnamed)) }
+        if (data == null) {
+            Toast.makeText(this, R.string.toast_config_import_invalid, Toast.LENGTH_SHORT).show()
+        } else {
+            showImportConfirmDialog(data)
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -87,7 +129,7 @@ class MainActivity : AppCompatActivity() {
             showPopupMenu(
                 anchor,
                 listOf(
-                    Pair(getString(R.string.action_feature_demo)) { startActivity(Intent(this, IntroActivity::class.java)) },
+                    Pair(getString(R.string.action_backup_restore)) { showBackupRestoreDialog() },
                     Pair(getString(R.string.action_about_hyperselect)) { startActivity(Intent(this, AboutActivity::class.java)) }
                 )
             )
@@ -123,4 +165,91 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun hiddenLabel(count: Int): String = if (count > 0) getString(R.string.format_hidden_count, count) else "—"
+
+    private fun showBackupRestoreDialog() {
+        val options = listOf(
+            getString(R.string.action_export_config),
+            getString(R.string.action_import_config)
+        )
+        showHyperOptionSheet(getString(R.string.action_backup_restore), options) { which ->
+            when (which) {
+                0 -> exportConfig()
+                1 -> importConfigLauncher.launch(arrayOf("application/json", "text/*", "*/*"))
+            }
+        }
+    }
+
+    private fun exportConfig() {
+        val dateStr = SimpleDateFormat("yyyyMMdd_HHmm", Locale.getDefault()).format(Date())
+        exportConfigLauncher.launch("HyperSelect_Config_$dateStr.json")
+    }
+
+    private fun readUtf8TextBounded(uri: Uri, maxBytes: Int = 2 * 1024 * 1024): String? = runCatching {
+        contentResolver.openInputStream(uri)?.use { input ->
+            val out = ByteArrayOutputStream()
+            val buf = ByteArray(8192)
+            var total = 0
+            while (true) {
+                val read = input.read(buf)
+                if (read <= 0) break
+                total += read
+                if (total > maxBytes) return@runCatching null
+                out.write(buf, 0, read)
+            }
+            out.toString(Charsets.UTF_8.name())
+        }
+    }.getOrNull()
+
+    private fun showImportConfirmDialog(data: ConfigBackupData) {
+        val summary = buildImportSummary(data)
+        val message = getString(R.string.dialog_import_config_desc) + "\n\n" + summary
+        showHyperConfirmSheet(
+            title = getString(R.string.dialog_import_config_title),
+            message = message,
+            positiveText = getString(R.string.dialog_import_config_action)
+        ) {
+            val current = RuleStore.load(this)
+            RuleStore.save(this, data.config.copy(debugLogging = current.debugLogging))
+            contentResolver.notifyChange(ConfigProvider.CONTENT_URI, null)
+            val mergedSnapshots = if (data.tileBackups.isNotEmpty()) {
+                TileBackupStore.mergeBackups(this, data.tileBackups)
+            } else {
+                0
+            }
+            updateStatusAndCounts()
+            val toastText = if (mergedSnapshots > 0) {
+                getString(R.string.toast_config_import_success_with_snapshots, mergedSnapshots)
+            } else {
+                getString(R.string.toast_config_import_success)
+            }
+            Toast.makeText(this, toastText, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun buildImportSummary(data: ConfigBackupData): String {
+        val cfg = data.config
+        val lines = ArrayList<String>(6)
+
+        fun addSection(titleRes: Int, hidden: Int, secondary: Int = 0, secondaryRes: Int = 0) {
+            val parts = ArrayList<String>(2)
+            if (hidden > 0) parts.add(getString(R.string.format_import_section_hidden, hidden))
+            if (secondary > 0 && secondaryRes != 0) parts.add(getString(secondaryRes, secondary))
+            if (parts.isNotEmpty()) {
+                lines.add(getString(R.string.format_import_section_line, getString(titleRes), parts.joinToString(" · ")))
+            }
+        }
+
+        addSection(R.string.title_text_selection, cfg.blacklist.size, cfg.customOrder.size, R.string.format_import_section_order)
+        addSection(R.string.title_system_share, cfg.shareBlacklist.size, cfg.shareCustomOrder.size, R.string.format_import_section_pinned)
+        addSection(R.string.title_open_with, cfg.openWithBlacklist.size, cfg.openWithCustomOrder.size, R.string.format_import_section_pinned)
+        addSection(R.string.title_shortcut, cfg.shortcutBlacklist.size)
+        addSection(R.string.title_tile_manage, cfg.tileBlacklist.size)
+        if (data.tileBackups.isNotEmpty()) {
+            lines.add(getString(R.string.format_import_snapshots_line, data.tileBackups.size))
+        }
+        if (lines.isEmpty()) {
+            lines.add(getString(R.string.dialog_import_config_default_summary))
+        }
+        return lines.joinToString("\n")
+    }
 }

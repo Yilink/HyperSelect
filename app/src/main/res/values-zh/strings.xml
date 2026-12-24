@@ -79,7 +79,23 @@
     <string name="status_module_active">模块已生效</string>
     <string name="status_module_inactive">模块未生效 · 请在 LSPosed 中勾选并重启</string>
     <string name="action_feature_demo">功能演示</string>
+    <string name="action_backup_restore">备份与恢复</string>
+    <string name="action_export_config">导出配置</string>
+    <string name="action_import_config">导入配置</string>
     <string name="action_about_hyperselect">关于 HyperSelect</string>
+    <string name="dialog_import_config_title">导入全局配置</string>
+    <string name="dialog_import_config_action">导入并覆盖</string>
+    <string name="dialog_import_config_desc">将覆盖当前各项规则（已保存的磁贴快照会自动合并保留）。</string>
+    <string name="dialog_import_config_default_summary">• 默认配置（无自定义隐藏或排序）</string>
+    <string name="format_import_section_hidden">隐藏 %1$d</string>
+    <string name="format_import_section_order">排序 %1$d</string>
+    <string name="format_import_section_pinned">置顶 %1$d</string>
+    <string name="format_import_section_line">• %1$s：%2$s</string>
+    <string name="format_import_snapshots_line">• 磁贴快照：%1$d 份</string>
+    <string name="toast_config_export_success">已导出配置文件</string>
+    <string name="toast_config_import_invalid">无法识别该文件，非有效的 HyperSelect 配置文件</string>
+    <string name="toast_config_import_success">配置已导入</string>
+    <string name="toast_config_import_success_with_snapshots">配置已导入，并合并 %1$d 份磁贴快照</string>
     <string name="format_hidden_count">隐藏 %d</string>
 
     <!-- Manage Screen (Shared by Text / Share / Open With) -->

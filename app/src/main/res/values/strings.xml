@@ -79,7 +79,23 @@
     <string name="status_module_active">Module is active</string>
     <string name="status_module_inactive">Module not active · Enable in LSPosed and reboot</string>
     <string name="action_feature_demo">Feature Demo</string>
+    <string name="action_backup_restore">Backup &amp; Restore</string>
+    <string name="action_export_config">Export Config</string>
+    <string name="action_import_config">Import Config</string>
     <string name="action_about_hyperselect">About HyperSelect</string>
+    <string name="dialog_import_config_title">Import Config</string>
+    <string name="dialog_import_config_action">Import &amp; Replace</string>
+    <string name="dialog_import_config_desc">This will replace your current rules. Existing tile snapshots will be merged and preserved.</string>
+    <string name="dialog_import_config_default_summary">• Default configuration (no hidden or reordered items)</string>
+    <string name="format_import_section_hidden">%1$d hidden</string>
+    <string name="format_import_section_order">%1$d ordered</string>
+    <string name="format_import_section_pinned">%1$d pinned</string>
+    <string name="format_import_section_line">• %1$s: %2$s</string>
+    <string name="format_import_snapshots_line">• Tile snapshots: %1$d</string>
+    <string name="toast_config_export_success">Configuration exported</string>
+    <string name="toast_config_import_invalid">Invalid HyperSelect configuration file</string>
+    <string name="toast_config_import_success">Configuration imported</string>
+    <string name="toast_config_import_success_with_snapshots">Configuration imported with %1$d tile snapshot(s) merged</string>
     <string name="format_hidden_count">Hidden %d</string>
 
     <!-- Manage Screen (Shared by Text / Share / Open With) -->

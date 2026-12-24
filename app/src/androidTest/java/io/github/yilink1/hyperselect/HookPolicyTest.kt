@@ -46,4 +46,33 @@ class HookPolicyTest {
         assertEquals(original.packageName, copy.packageName)
         assertEquals(original.versionName, copy.versionName)
     }
+
+    @Test fun configBackupRoundTripAndRejectsWrongType() {
+        val original = RuleConfig(
+            blacklist = setOf("a/.B"),
+            customOrder = listOf("a/.C"),
+            blockAiWriting = false,
+            debugLogging = true,
+            shareBlacklist = setOf("s/.B"),
+            shareCustomOrder = listOf("s/.P"),
+            openWithBlacklist = setOf("o/.B"),
+            openWithCustomOrder = listOf("o/.P"),
+            tileBlacklist = setOf("t/.B"),
+            hideMiShare = true,
+            hideDirectShare = true,
+            shortcutBlacklist = setOf("pkg/shortcut.id")
+        )
+        val snapshots = listOf(TileBackupItem(id = "1", name = "Default", timestamp = 1234L, tiles = "wifi,bt"))
+        val json = ConfigBackup.exportToJson(original, snapshots)
+        assertFalse(json.contains("debugLogging"))
+
+        val restored = requireNotNull(ConfigBackup.importFromJson(json))
+        assertEquals(original.copy(debugLogging = false), restored.config)
+        assertEquals(1, restored.tileBackups.size)
+        assertEquals("wifi,bt", restored.tileBackups[0].tiles)
+
+        assertNull(ConfigBackup.importFromJson("{}"))
+        assertNull(ConfigBackup.importFromJson(TileBackupStore.exportToJson(snapshots)))
+        assertNull(ConfigBackup.importFromJson("""{"type":"hyperselect_config","config":{}}"""))
+    }
 }
