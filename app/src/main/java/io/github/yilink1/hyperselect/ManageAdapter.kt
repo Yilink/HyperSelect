@@ -40,13 +40,15 @@ class ManageAdapter(
     private val isTileMode: Boolean = false,
     private val preferAppName: Boolean = false,
     private val supportsDragOrder: Boolean = true,
+    private val rowActionLabelRes: Int? = null,
     private val onRestore: (item: TextActionItem) -> Unit,
     private val onPin: (item: TextActionItem) -> Unit,
     private val onUnpin: (item: TextActionItem) -> Unit,
     private val onStash: (item: TextActionItem) -> Unit,
     private val onStartDrag: (holder: RecyclerView.ViewHolder) -> Unit,
     private val onToggleTileQs: ((item: TextActionItem) -> Unit)? = null,
-    private val onItemClick: ((item: TextActionItem) -> Unit)? = null
+    private val onItemClick: ((item: TextActionItem) -> Unit)? = null,
+    private val onRowAction: ((item: TextActionItem) -> Unit)? = null
 ) : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
 
     companion object {
@@ -96,6 +98,19 @@ class ManageAdapter(
         }
     }
 
+    private fun bindRowAction(holder: ItemViewHolder, item: TextActionItem, visible: Boolean) {
+        val labelRes = rowActionLabelRes
+        val action = onRowAction
+        if (!visible || labelRes == null || action == null) {
+            holder.btnRowAction.visibility = View.GONE
+            holder.btnRowAction.setOnClickListener(null)
+            return
+        }
+        holder.btnRowAction.visibility = View.VISIBLE
+        holder.btnRowAction.setText(labelRes)
+        holder.btnRowAction.setOnClickListener { action(item) }
+    }
+
     fun getItem(position: Int): ManageRow? = rows.getOrNull(position)
 
     override fun getItemCount(): Int = rows.size
@@ -124,6 +139,7 @@ class ManageAdapter(
         val btnPin: TextView = view.findViewById(R.id.btnPin)
         val btnRestore: ImageView = view.findViewById(R.id.btnRestore)
         val btnTileAction: TextView = view.findViewById(R.id.btnTileAction)
+        val btnRowAction: TextView = view.findViewById(R.id.btnRowAction)
         val layoutSearchActions: View = view.findViewById(R.id.layoutSearchActions)
         val btnSearchPin: TextView = view.findViewById(R.id.btnSearchPin)
         val btnSearchHide: TextView = view.findViewById(R.id.btnSearchHide)
@@ -189,6 +205,7 @@ class ManageAdapter(
                 itemHolder.btnRestore.visibility = View.GONE
                 itemHolder.layoutSearchActions.visibility = View.GONE
                 bindTileAction(itemHolder, item)
+                bindRowAction(itemHolder, item, visible = false)
 
                 itemHolder.btnUnpin.setOnClickListener { onUnpin(item) }
                 itemHolder.ivDragHandle.setOnTouchListener { _, event ->
@@ -216,6 +233,7 @@ class ManageAdapter(
 
                 itemHolder.btnPin.setOnClickListener { onPin(item) }
                 bindTileAction(itemHolder, item)
+                bindRowAction(itemHolder, item, visible = false)
                 if (isTileMode && onItemClick != null) {
                     itemHolder.itemView.setOnClickListener { onItemClick.invoke(item) }
                 } else {
@@ -238,6 +256,7 @@ class ManageAdapter(
                 itemHolder.btnRestore.visibility = View.GONE
                 itemHolder.layoutSearchActions.visibility = View.GONE
                 bindTileAction(itemHolder, item)
+                bindRowAction(itemHolder, item, visible = true)
                 if (isTileMode && onItemClick != null) {
                     itemHolder.itemView.setOnClickListener { onItemClick.invoke(item) }
                 } else {
@@ -266,6 +285,7 @@ class ManageAdapter(
                 itemHolder.btnRestore.visibility = View.VISIBLE
                 itemHolder.layoutSearchActions.visibility = View.GONE
                 bindTileAction(itemHolder, item)
+                bindRowAction(itemHolder, item, visible = false)
 
                 val restoreAction = View.OnClickListener { onRestore(item) }
                 itemHolder.btnRestore.setOnClickListener(restoreAction)
@@ -283,6 +303,7 @@ class ManageAdapter(
                 itemHolder.btnUnpin.visibility = View.GONE
                 itemHolder.btnPin.visibility = View.GONE
                 itemHolder.btnRestore.visibility = View.GONE
+                bindRowAction(itemHolder, item, visible = false)
                 if (isTileMode) {
                     itemHolder.layoutSearchActions.visibility = View.GONE
                     bindTileAction(itemHolder, item)
@@ -305,8 +326,13 @@ class ManageAdapter(
                             itemHolder.btnSearchPin.setText(R.string.action_pin)
                             itemHolder.btnSearchPin.setOnClickListener { onPin(item) }
                         }
+                    } else if (rowActionLabelRes != null && onRowAction != null) {
+                        itemHolder.btnSearchPin.visibility = View.VISIBLE
+                        itemHolder.btnSearchPin.setText(rowActionLabelRes)
+                        itemHolder.btnSearchPin.setOnClickListener { onRowAction.invoke(item) }
                     } else {
                         itemHolder.btnSearchPin.visibility = View.GONE
+                        itemHolder.btnSearchPin.setOnClickListener(null)
                     }
 
                     itemHolder.btnSearchHide.setOnClickListener { onStash(item) }

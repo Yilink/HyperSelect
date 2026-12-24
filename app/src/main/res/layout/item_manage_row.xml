@@ -111,6 +111,21 @@
         android:visibility="gone"
         tools:visibility="visible" />
 
+    <!-- 行级主操作胶囊（如快捷入口页「创建」） -->
+    <TextView
+        android:id="@+id/btnRowAction"
+        android:layout_width="wrap_content"
+        android:layout_height="28dp"
+        android:minWidth="52dp"
+        android:background="@drawable/bg_btn_pill_primary"
+        android:gravity="center"
+        android:paddingHorizontal="11dp"
+        android:textColor="@color/hyper_pill_blue_text"
+        android:textSize="12sp"
+        android:textStyle="bold"
+        android:visibility="gone"
+        tools:visibility="visible" />
+
     <!-- 恢复按钮（收纳隐藏项目） -->
     <ImageView
         android:id="@+id/btnRestore"

@@ -18,6 +18,7 @@
     <string name="action_unpin_compact">取消</string>
     <string name="action_hide">收纳</string>
     <string name="action_restore">恢复</string>
+    <string name="action_create_shortcut">创建</string>
     <string name="desc_drag_sort">拖动排序</string>
     <string name="desc_restore_display">恢复显示</string>
 
@@ -81,6 +82,11 @@
     <string name="search_hint">搜索应用名或包名</string>
     <string name="manage_top_hint">长按或拖动手柄调整排序，向左滑可收纳</string>
     <string name="manage_top_hint_swipe_only">向左滑可收纳</string>
+    <string name="shortcut_pin_success">已将「%1$s」添加至桌面</string>
+    <string name="shortcut_pin_disabled">该快捷入口当前未启用，无法创建</string>
+    <string name="shortcut_pin_unsupported">当前桌面不支持创建快捷方式</string>
+    <string name="shortcut_pin_need_module">创建失败，请确认模块已激活并重启系统</string>
+    <string name="shortcut_pin_failed">创建快捷方式失败</string>
     <string name="header_pinned_apps">置顶应用</string>
     <string name="header_pinned_apps_hint">始终固定在面板最前面，长按手柄可调整顺序</string>
     <string name="header_regular_apps">常规应用</string>
@@ -139,6 +145,10 @@
     <string name="help_tile_backup_title">布局备份与还原</string>
     <string name="help_tile_backup_desc">点击右上角图标，管理与还原布局快照</string>
     <string name="help_tile_footer_hint">* 磁贴排序请在下拉控制中心编辑页自由调整</string>
+    <string name="help_shortcut_swipe_desc">将不需要的条目从应用图标长按菜单中隐藏</string>
+    <string name="help_shortcut_pin_title">创建快捷方式</string>
+    <string name="help_shortcut_pin_desc">点击右侧「创建」，将该条目添加为桌面独立快捷方式</string>
+    <string name="help_shortcut_footer_hint">* 收纳仅隐藏长按菜单中的入口，不影响已创建到桌面的快捷方式</string>
 
     <!-- Generic Help Dialog -->
     <string name="dialog_help_title">使用说明</string>

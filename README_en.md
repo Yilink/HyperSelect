@@ -12,7 +12,7 @@ A Xiaomi HyperOS module to customize Text Selection, System Share, Open With dia
 - **Text Selection Menu**: Customize order and hide unwanted options.
 - **System Share**: Pin and reorder frequently used apps, hide unwanted targets, and optionally hide "Mi Share".
 - **Open With**: Pin and reorder preferred apps, stashing rarely used options.
-- **App Shortcuts**: Stash entries in the app long-press menu, including promos and uninstall retention.
+- **App Shortcuts**: Stash entries in the app long-press menu (including promos and uninstall retention) and pin entries directly to the Home screen.
 - **Tile Management**: Search app tiles, add them to Control Center, and back up or restore tile layouts.
 
 ---

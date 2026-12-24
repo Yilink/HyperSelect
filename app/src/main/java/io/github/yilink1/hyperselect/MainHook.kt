@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.ContentProvider
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.IntentSender
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
@@ -42,6 +43,23 @@ class MainHook : XposedModule() {
 
         // 记录的最长有效期，读取时超过则视为过期并丢弃
         private const val REMOVED_TARGETS_TTL_MS = 10 * 60_000L
+
+        // LauncherApps.ShortcutQuery 与 ShortcutManager.getShortcuts 的位掩码值不同，需分开判断，
+        // 避免仅查询已固定（PINNED）快捷方式时被长按菜单黑名单误过滤。
+        private const val LAUNCHER_SHORTCUT_MENU_MASK = (1 shl 0) or (1 shl 3) // DYNAMIC | MANIFEST
+        private const val LAUNCHER_SHORTCUT_PINNED_MASK = (1 shl 1) or (1 shl 10) // PINNED | PINNED_BY_ANY_LAUNCHER
+        private const val SM_SHORTCUT_MENU_MASK = (1 shl 0) or (1 shl 1) // MANIFEST | DYNAMIC
+        private const val SM_SHORTCUT_PINNED_MASK = 1 shl 2 // PINNED
+
+        // HyperOS 桌面创建快捷方式时会校验目标应用的 MIUIOP(10017 / OP_INSTALL_SHORTCUT)。
+        // 仅在 HyperSelect 主动发起固定请求的极短窗口内对目标 (包名, userId) 临时放行，不修改系统永久权限。
+        private const val MIUI_OP_INSTALL_SHORTCUT = 10017
+        private const val PENDING_PIN_ALLOW_TTL_MS = 5_000L
+
+        private data class PendingPinGrant(val pkg: String, val userId: Int, val expiresAt: Long)
+
+        @Volatile
+        private var pendingPinGrant: PendingPinGrant? = null
 
         @Volatile
         private var cachedRules: RuleConfig? = null
@@ -741,6 +759,42 @@ class MainHook : XposedModule() {
                 log(Log.INFO, TAG, "Successfully hooked ShortcutService.hasShortcutHostPermission")
             }
 
+            // 允许本模块在「快捷入口」页为其它应用的 ShortcutInfo 发起原生固定到桌面请求。
+            // 1) verifyShortcutInfoPackage：放行本模块同用户跨包 ShortcutInfo；
+            // 2) requestPinShortcut：防止 ART 内联 verifyShortcutInfoPackage，跨包请求直接代调
+            //    ShortcutRequestPinProcessor.requestPinItemLocked，由系统桌面完成原生固定。
+            val verifyShortcutPkg = serviceClass?.declaredMethods?.firstOrNull { m ->
+                m.name == "verifyShortcutInfoPackage" && m.parameterTypes.size == 2 &&
+                    m.parameterTypes[0] == String::class.java &&
+                    m.parameterTypes[1] == ShortcutInfo::class.java
+            }
+            if (verifyShortcutPkg != null) {
+                hook(verifyShortcutPkg).intercept { chain ->
+                    val callerUid = Binder.getCallingUid()
+                    val si = chain.args[1] as? ShortcutInfo
+                    if (si != null && isModuleCaller(callerUid, getSystemContext()) &&
+                        UserHandle.getUserHandleForUid(callerUid) == si.userHandle
+                    ) {
+                        return@intercept null
+                    }
+                    chain.proceed()
+                }
+                log(Log.INFO, TAG, "Successfully hooked ShortcutService.verifyShortcutInfoPackage")
+            }
+
+            if (serviceClass != null) {
+                hookRequestPinShortcut(serviceClass)
+            }
+            hookInstallShortcutAppOp(classLoader)
+
+            val queryWrapperClass = runCatching {
+                Class.forName("android.content.pm.ShortcutQueryWrapper", false, classLoader)
+            }.getOrNull()
+            val getQueryFlagsMethod = queryWrapperClass?.let { cls ->
+                cls.declaredMethods.firstOrNull { it.name == "getQueryFlags" && it.parameterTypes.isEmpty() }
+                    ?: cls.methods.firstOrNull { it.name == "getQueryFlags" && it.parameterTypes.isEmpty() }
+            }
+
             // HyperOS 桌面是 Flutter/Rust 实现，快捷方式经 JNI 直接调 ShortcutManager，
             // 链路是 IShortcutService -> ShortcutService.getShortcuts，不经过 LauncherAppsImpl。
             // 桌面长按菜单命中的是这里，所以必须在这里再挂一层同样的过滤。
@@ -754,6 +808,11 @@ class MainHook : XposedModule() {
                     if (raw == null) return@intercept raw
                     val callerUid = Binder.getCallingUid()
                     if (isModuleCaller(callerUid, getSystemContext())) return@intercept raw
+                    // 仅查询已固定到桌面的快捷方式时放行，避免把用户已创建到桌面的入口一起过滤掉。
+                    val matchFlags = chain.args.getOrNull(1) as? Int ?: 0
+                    val isPinnedOnly = (matchFlags and SM_SHORTCUT_PINNED_MASK) != 0 &&
+                        (matchFlags and SM_SHORTCUT_MENU_MASK) == 0
+                    if (isPinnedOnly) return@intercept raw
                     val blacklist = cachedRules?.shortcutBlacklist ?: emptySet()
                     if (blacklist.isEmpty()) return@intercept raw
                     filterShortcuts(raw, getListMethod, sliceConstructor, blacklist, "ShortcutService", callerUid)
@@ -769,6 +828,13 @@ class MainHook : XposedModule() {
                 val callerUid = Binder.getCallingUid()
                 // 本模块自己的枚举必须拿全量，「已隐藏」栏才有条目可以恢复。
                 if (isModuleCaller(callerUid, getSystemContext())) return@intercept raw
+                // 桌面重启或刷新已固定图标时仅带 FLAG_MATCH_PINNED，放行以免桌面快捷方式失效。
+                val queryFlags = chain.args.getOrNull(1)?.let { q ->
+                    runCatching { getQueryFlagsMethod?.invoke(q) as? Int }.getOrNull()
+                } ?: 0
+                val isPinnedOnly = (queryFlags and LAUNCHER_SHORTCUT_PINNED_MASK) != 0 &&
+                    (queryFlags and LAUNCHER_SHORTCUT_MENU_MASK) == 0
+                if (isPinnedOnly) return@intercept raw
                 val blacklist = cachedRules?.shortcutBlacklist ?: emptySet()
                 if (blacklist.isEmpty()) return@intercept raw
                 filterShortcuts(raw, getListMethod, sliceConstructor, blacklist, "LauncherApps", callerUid)
@@ -778,6 +844,245 @@ class MainHook : XposedModule() {
         }.onFailure {
             log(Log.WARN, TAG, "Failed to hook LauncherApps shortcuts: ${Log.getStackTraceString(it)}")
         }.getOrDefault(false)
+    }
+
+    @Volatile
+    private var cachedRequestPinItemMethod: Method? = null
+
+    private fun hookRequestPinShortcut(serviceClass: Class<*>) {
+        val methods = serviceClass.declaredMethods.filter { m ->
+            m.name == "requestPinShortcut" &&
+                m.parameterTypes.size in 4..5 &&
+                m.parameterTypes[0] == String::class.java &&
+                m.parameterTypes[1] == ShortcutInfo::class.java &&
+                m.parameterTypes[2] == IntentSender::class.java &&
+                m.parameterTypes[3] == Int::class.javaPrimitiveType
+        }
+        if (methods.isEmpty()) {
+            log(Log.WARN, TAG, "ShortcutService.requestPinShortcut not found")
+            return
+        }
+
+        val lockField = findFieldInHierarchy(serviceClass, "mServiceLock")
+            ?: findFieldInHierarchy(serviceClass, "mLock")
+        val processorField = findFieldInHierarchy(serviceClass, "mShortcutRequestPinProcessor")
+            ?: serviceClass.declaredFields.firstOrNull {
+                it.type.name == "com.android.server.pm.ShortcutRequestPinProcessor"
+            }?.apply { isAccessible = true }
+
+        for (method in methods) {
+            hook(method).intercept { chain ->
+                val callerUid = Binder.getCallingUid()
+                val callerPkg = chain.args[0] as? String
+                val shortcut = chain.args[1] as? ShortcutInfo
+                val resultIntent = chain.args[2] as? IntentSender
+                val userId = chain.args[3] as? Int ?: return@intercept chain.proceed()
+                val future = chain.args.getOrNull(4)
+
+                if (shortcut == null ||
+                    shortcut.`package` == callerPkg ||
+                    !isModuleCaller(callerUid, getSystemContext()) ||
+                    UserHandle.getUserHandleForUid(callerUid) != shortcut.userHandle
+                ) {
+                    return@intercept chain.proceed()
+                }
+
+                if (!shortcut.isEnabled) {
+                    if (future != null) {
+                        completeAndroidFuture(future, "false")
+                        return@intercept null
+                    }
+                    return@intercept false
+                }
+
+                val service = chain.thisObject
+                val lockObj = runCatching { lockField?.get(service) }.getOrNull()
+                val processor = runCatching { processorField?.get(service) }.getOrNull()
+                val pinMethod = cachedRequestPinItemMethod ?: processor?.javaClass?.declaredMethods?.firstOrNull { m ->
+                    m.name == "requestPinItemLocked" &&
+                        m.parameterTypes.size == 5 &&
+                        m.parameterTypes[0] == ShortcutInfo::class.java &&
+                        m.parameterTypes[3] == Int::class.javaPrimitiveType &&
+                        m.parameterTypes[4] == IntentSender::class.java
+                }?.apply {
+                    isAccessible = true
+                    cachedRequestPinItemMethod = this
+                }
+
+                if (lockObj == null || processor == null || pinMethod == null) {
+                    log(
+                        Log.WARN,
+                        TAG,
+                        "Proxy requestPinShortcut reflection unavailable (lock=${lockObj != null}, processor=${processor != null}, method=${pinMethod != null}), falling back"
+                    )
+                    return@intercept chain.proceed()
+                }
+
+                val targetPkg = shortcut.`package`
+                val grant = if (!targetPkg.isNullOrBlank()) {
+                    PendingPinGrant(
+                        pkg = targetPkg,
+                        userId = userId,
+                        expiresAt = SystemClock.uptimeMillis() + PENDING_PIN_ALLOW_TTL_MS
+                    ).also { pendingPinGrant = it }
+                } else {
+                    null
+                }
+
+                val pinResult = runCatching {
+                    synchronized(lockObj) {
+                        pinMethod.invoke(processor, shortcut, null, null, userId, resultIntent) as? Boolean ?: false
+                    }
+                }
+                if (pinResult.isSuccess) {
+                    val pinned = pinResult.getOrDefault(false)
+                    if (!pinned && grant != null && pendingPinGrant === grant) {
+                        pendingPinGrant = null
+                    }
+                    log(Log.INFO, TAG, "Proxy requestPinShortcut pkg=${shortcut.`package`} id=${shortcut.id} result=$pinned")
+                    if (future != null) {
+                        completeAndroidFuture(future, pinned.toString())
+                        return@intercept null
+                    }
+                    return@intercept pinned
+                } else {
+                    if (grant != null && pendingPinGrant === grant) {
+                        pendingPinGrant = null
+                    }
+                    val err = pinResult.exceptionOrNull()!!
+                    val cause = (err as? java.lang.reflect.InvocationTargetException)?.targetException ?: err
+                    log(Log.WARN, TAG, "Proxy requestPinShortcut failed for ${shortcut.`package`}/${shortcut.id}", cause)
+                    if (future != null) {
+                        completeAndroidFutureExceptionally(future, cause)
+                        return@intercept null
+                    }
+                    throw cause
+                }
+            }
+        }
+        log(Log.INFO, TAG, "Successfully hooked ShortcutService.requestPinShortcut (${methods.size} overload(s))")
+    }
+
+    private fun findFieldInHierarchy(clazz: Class<*>, name: String): Field? {
+        var cur: Class<*>? = clazz
+        while (cur != null && cur != Any::class.java) {
+            val field = runCatching { cur.getDeclaredField(name).apply { isAccessible = true } }.getOrNull()
+            if (field != null) return field
+            cur = cur.superclass
+        }
+        return null
+    }
+
+    private fun completeAndroidFuture(future: Any, value: String) {
+        runCatching {
+            future.javaClass.getMethod("complete", Any::class.java).invoke(future, value)
+        }.onFailure {
+            log(Log.WARN, TAG, "Failed to complete AndroidFuture", it)
+        }
+    }
+
+    private fun completeAndroidFutureExceptionally(future: Any, cause: Throwable) {
+        runCatching {
+            future.javaClass.getMethod("completeExceptionally", Throwable::class.java).invoke(future, cause)
+        }.onFailure {
+            completeAndroidFuture(future, "false")
+        }
+    }
+
+    private fun isPendingPinAllowed(code: Int, uid: Int, pkg: String?): Boolean {
+        if (code != MIUI_OP_INSTALL_SHORTCUT || pkg.isNullOrBlank()) return false
+        val grant = pendingPinGrant ?: return false
+        if (SystemClock.uptimeMillis() > grant.expiresAt) {
+            if (pendingPinGrant === grant) pendingPinGrant = null
+            return false
+        }
+        return pkg == grant.pkg && uid / 100_000 == grant.userId
+    }
+
+    private fun hookInstallShortcutAppOp(classLoader: ClassLoader) {
+        runCatching {
+            val appOpsClass = Class.forName("com.android.server.appop.AppOpsService", false, classLoader)
+            val syncNotedClass = Class.forName("android.app.SyncNotedAppOp", false, classLoader)
+            val syncCtor = syncNotedClass.getDeclaredConstructor(
+                Int::class.javaPrimitiveType,
+                Int::class.javaPrimitiveType,
+                String::class.java,
+                String::class.java
+            ).apply { isAccessible = true }
+
+            // 优先只挂汇流点 checkOperationImpl / noteOperationImpl，避免热路径被多层重复拦截；
+            // 若部分 ROM 改名导致找不到 *Impl，再退回到公开 Binder 入口。
+            val allMethods = appOpsClass.declaredMethods.filter { m ->
+                val params = m.parameterTypes
+                params.size >= 3 &&
+                    params[0] == Int::class.javaPrimitiveType &&
+                    params[1] == Int::class.javaPrimitiveType &&
+                    params[2] == String::class.java
+            }
+
+            val checkTargets = allMethods.filter {
+                it.name == "checkOperationImpl" && it.returnType == Int::class.javaPrimitiveType
+            }.ifEmpty {
+                allMethods.filter {
+                    it.name in setOf(
+                        "checkOperation", "checkOperationForDevice",
+                        "checkOperationRaw", "checkOperationRawForDevice"
+                    ) && it.returnType == Int::class.javaPrimitiveType
+                }
+            }
+
+            val noteTargets = allMethods.filter {
+                it.name == "noteOperationImpl" && it.returnType == syncNotedClass &&
+                    it.parameterTypes.size >= 4 && it.parameterTypes[3] == String::class.java
+            }.ifEmpty {
+                allMethods.filter {
+                    it.name in setOf("noteOperation", "noteOperationForDevice") &&
+                        it.returnType == syncNotedClass &&
+                        it.parameterTypes.size >= 4 && it.parameterTypes[3] == String::class.java
+                }
+            }
+
+            for (m in checkTargets) {
+                val methodName = m.name
+                hook(m).intercept { chain ->
+                    val code = chain.args[0] as? Int ?: return@intercept chain.proceed()
+                    if (code != MIUI_OP_INSTALL_SHORTCUT) return@intercept chain.proceed()
+                    val uid = chain.args[1] as? Int ?: return@intercept chain.proceed()
+                    val pkg = chain.args[2] as? String
+                    if (isPendingPinAllowed(code, uid, pkg)) {
+                        log(Log.INFO, TAG, "Allowed transient MIUIOP(10017) [$methodName] for $pkg")
+                        return@intercept 0 // AppOpsManager.MODE_ALLOWED
+                    }
+                    chain.proceed()
+                }
+            }
+
+            for (m in noteTargets) {
+                val methodName = m.name
+                hook(m).intercept { chain ->
+                    val code = chain.args[0] as? Int ?: return@intercept chain.proceed()
+                    if (code != MIUI_OP_INSTALL_SHORTCUT) return@intercept chain.proceed()
+                    val uid = chain.args[1] as? Int ?: return@intercept chain.proceed()
+                    val pkg = chain.args[2] as? String
+                    if (isPendingPinAllowed(code, uid, pkg)) {
+                        val attrTag = chain.args[3] as? String
+                        val allowed = runCatching {
+                            syncCtor.newInstance(0, code, attrTag, pkg)
+                        }.onFailure {
+                            log(Log.WARN, TAG, "Failed to construct SyncNotedAppOp for $pkg", it)
+                        }.getOrNull()
+                        if (allowed != null) {
+                            log(Log.INFO, TAG, "Allowed transient MIUIOP(10017) [$methodName] for $pkg")
+                            return@intercept allowed
+                        }
+                    }
+                    chain.proceed()
+                }
+            }
+            log(Log.INFO, TAG, "Successfully hooked AppOpsService MIUIOP(10017): check=${checkTargets.size}, note=${noteTargets.size}")
+        }.onFailure {
+            log(Log.WARN, TAG, "Failed to hook AppOpsService for MIUIOP(10017)", it)
+        }
     }
 
 

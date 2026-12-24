@@ -18,6 +18,7 @@
     <string name="action_unpin_compact">Unpin</string>
     <string name="action_hide">Hide</string>
     <string name="action_restore">Restore</string>
+    <string name="action_create_shortcut">Create</string>
     <string name="desc_drag_sort">Drag to reorder</string>
     <string name="desc_restore_display">Restore item</string>
 
@@ -81,6 +82,11 @@
     <string name="search_hint">Search app name or package</string>
     <string name="manage_top_hint">Drag handle to reorder, swipe left to hide</string>
     <string name="manage_top_hint_swipe_only">Swipe left to hide</string>
+    <string name="shortcut_pin_success">Added \"%1$s\" to Home screen</string>
+    <string name="shortcut_pin_disabled">This shortcut is currently disabled</string>
+    <string name="shortcut_pin_unsupported">Current launcher does not support pinning shortcuts</string>
+    <string name="shortcut_pin_need_module">Failed to create shortcut. Check that the module is active and reboot</string>
+    <string name="shortcut_pin_failed">Failed to create shortcut</string>
     <string name="header_pinned_apps">Pinned Apps</string>
     <string name="header_pinned_apps_hint">Always pinned at the top; drag handle to reorder</string>
     <string name="header_regular_apps">Regular Apps</string>
@@ -139,6 +145,10 @@
     <string name="help_tile_backup_title">Backup &amp; Restore</string>
     <string name="help_tile_backup_desc">Tap the top-right icon to manage and restore snapshots</string>
     <string name="help_tile_footer_hint">* Reorder tiles in the Control Center edit panel</string>
+    <string name="help_shortcut_swipe_desc">Hide unwanted entries from the app icon long-press menu</string>
+    <string name="help_shortcut_pin_title">Create shortcut</string>
+    <string name="help_shortcut_pin_desc">Tap Create on the right to add an entry as a standalone Home screen shortcut</string>
+    <string name="help_shortcut_footer_hint">* Hiding only removes the entry from the long-press menu and won\'t affect pinned Home screen shortcuts</string>
 
     <!-- Generic Help Dialog -->
     <string name="dialog_help_title">Instructions</string>

@@ -80,6 +80,9 @@ abstract class ManageListActivity : AppCompatActivity() {
 
     protected open fun testActions(): List<Pair<String, () -> Unit>> = emptyList()
     internal open fun extraMenuItems(): List<PopupMenuItem> = emptyList()
+    internal open fun helpItems(): List<HelpFeatureItem>? = null
+    protected open fun helpFooterHint(): String? =
+        if (isTileMode) getString(R.string.help_tile_footer_hint) else null
     protected open fun onCreateExtra(container: ViewGroup) {}
     protected open fun onConfigLoaded(config: RuleConfig) {}
     protected open fun applyExtra(config: RuleConfig): RuleConfig = config
@@ -96,9 +99,11 @@ abstract class ManageListActivity : AppCompatActivity() {
     /** 是否启用置顶固定区 + 随系统流动区分栏（系统分享与打开方式默认开启）。 */
     protected open val enablePinnedSection: Boolean = false
     protected open val isTileMode: Boolean = false
+    protected open val rowActionLabelRes: Int? = null
     protected open fun isTileActive(pkg: String, cls: String, component: String): Boolean = false
     protected open fun onToggleTileQs(item: TextActionItem) {}
     protected open fun onItemClick(item: TextActionItem) {}
+    protected open fun onRowAction(item: TextActionItem) {}
     protected open fun onPrepareStash(item: TextActionItem): Boolean = true
     protected open fun onUndoStash(item: TextActionItem): Boolean = true
     protected val btnBackup: ImageView by lazy { findViewById(R.id.btnBackup) }
@@ -136,13 +141,15 @@ abstract class ManageListActivity : AppCompatActivity() {
             isTileMode = isTileMode,
             preferAppName = preferAppName,
             supportsDragOrder = supportsDragOrder,
+            rowActionLabelRes = rowActionLabelRes,
             onRestore = { item -> restoreItem(item) },
             onPin = { item -> pinItem(item) },
             onUnpin = { item -> unpinItem(item) },
             onStash = { item -> stashItem(item) },
             onStartDrag = { holder -> itemTouchHelper.startDrag(holder) },
             onToggleTileQs = { item -> onToggleTileQs(item) },
-            onItemClick = { item -> onItemClick(item) }
+            onItemClick = { item -> onItemClick(item) },
+            onRowAction = if (rowActionLabelRes != null) { item -> onRowAction(item) } else null
         )
     }
 
@@ -559,7 +566,7 @@ abstract class ManageListActivity : AppCompatActivity() {
         val dragHintDone = getSharedPreferences(PREFS, MODE_PRIVATE).getBoolean(KEY_DRAG_HINT_DONE, false)
         tvHint.visibility = if (
             !isTileMode && loaded && !searchOpen && tab == TAB_VISIBLE &&
-            !dragHintDone && visible.size > 1 && !enablePinnedSection
+            supportsDragOrder && !dragHintDone && visible.size > 1 && !enablePinnedSection
         ) View.VISIBLE else View.GONE
 
         if (loaded && rows.isEmpty()) {
@@ -1010,7 +1017,7 @@ abstract class ManageListActivity : AppCompatActivity() {
     }
 
     private fun showHelp() {
-        val items = if (isTileMode) {
+        val items = helpItems() ?: if (isTileMode) {
             listOf(
                 HelpFeatureItem(
                     R.drawable.ic_search,
@@ -1071,7 +1078,7 @@ abstract class ManageListActivity : AppCompatActivity() {
                 )
             )
         }
-        val footerHint = if (isTileMode) getString(R.string.help_tile_footer_hint) else null
+        val footerHint = helpFooterHint()
         showFeatureHelpSheet(getString(R.string.help_sheet_title_format, screenTitle), items, footerHint)
     }
 
