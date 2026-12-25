@@ -36,7 +36,7 @@ A Xiaomi HyperOS module to customize Text Selection, System Share, Open With dia
 
 ## Environment
 
-- **OS**: Xiaomi HyperOS
+- **OS**: Xiaomi HyperOS 2 / 3 / 4
 - **Framework**: LSPosed (based on LibXposed API 102)
 - **Scope**: System Framework, IntentResolver
 
