@@ -1,0 +1,50 @@
+name: 问题反馈 / Bug Report
+description: 报告模块异常、功能失效或系统兼容问题
+labels: ["bug"]
+body:
+  - type: input
+    id: device_os
+    attributes:
+      label: 机型与系统版本
+      description: 请填写设备型号、HyperOS 版本及 Android 版本
+      placeholder: 例如：小米 15 / HyperOS 3.0.x / Android 16
+    validations:
+      required: true
+
+  - type: input
+    id: hyperselect_version
+    attributes:
+      label: HyperSelect 版本
+      description: 请填写当前使用的 HyperSelect 版本号
+      placeholder: 例如：v1.4.0
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: 基础排查
+      options:
+        - label: 已在 LSPosed 中勾选「系统框架」与「IntentResolver」（如涉及分享/打开方式）并重启手机
+          required: true
+
+  - type: textarea
+    id: description
+    attributes:
+      label: 问题描述与复现步骤
+      description: 请尽量具体描述现象与触发步骤（若涉及开机异常，请注明卡在第一屏静态 Logo 还是第二屏开机动画）
+      placeholder: |
+        1. 进入……
+        2. 点击……
+        3. 实际现象与预期现象……
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: LSPosed 日志（建议提供）
+      description: 可在 HyperSelect「关于」页连续点击版本号 5 次开启详细调试日志，复现后从 LSPosed 管理器导出日志粘贴或拖拽上传。
+      render: text
+    validations:
+      required: false

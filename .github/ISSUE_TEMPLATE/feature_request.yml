@@ -1,0 +1,19 @@
+name: 功能建议 / Feature Request
+description: 提出新功能想法或现有交互改进建议
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: 想解决什么场景或痛点？
+      description: 简述你在使用 HyperOS 时遇到的不便或需求
+    validations:
+      required: true
+
+  - type: textarea
+    id: solution
+    attributes:
+      label: 期望的实现方式或效果
+      description: 如果有具体交互或实现思路，欢迎补充
+    validations:
+      required: false
