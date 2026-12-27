@@ -113,15 +113,18 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:background="@drawable/bg_card_group"
-                android:orientation="vertical"
-                android:padding="16dp">
+                android:clipToOutline="true"
+                android:orientation="vertical">
 
                 <!-- Row 1: Scope -->
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:gravity="center_vertical"
-                    android:orientation="horizontal">
+                    android:minHeight="46dp"
+                    android:orientation="horizontal"
+                    android:paddingHorizontal="16dp"
+                    android:paddingVertical="10dp">
 
                     <TextView
                         android:layout_width="0dp"
@@ -142,8 +145,7 @@
                 <View
                     android:layout_width="match_parent"
                     android:layout_height="0.5dp"
-                    android:layout_marginTop="12dp"
-                    android:layout_marginBottom="12dp"
+                    android:layout_marginHorizontal="16dp"
                     android:background="@color/hyper_divider" />
 
                 <!-- Row 2: Environment -->
@@ -151,7 +153,10 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:gravity="center_vertical"
-                    android:orientation="horizontal">
+                    android:minHeight="46dp"
+                    android:orientation="horizontal"
+                    android:paddingHorizontal="16dp"
+                    android:paddingVertical="10dp">
 
                     <TextView
                         android:layout_width="0dp"
@@ -172,8 +177,7 @@
                 <View
                     android:layout_width="match_parent"
                     android:layout_height="0.5dp"
-                    android:layout_marginTop="12dp"
-                    android:layout_marginBottom="12dp"
+                    android:layout_marginHorizontal="16dp"
                     android:background="@color/hyper_divider" />
 
                 <!-- Row 3: Guide -->
@@ -183,9 +187,12 @@
                     android:layout_height="wrap_content"
                     android:clickable="true"
                     android:focusable="true"
-                    android:foreground="@drawable/bg_item_ripple"
+                    android:foreground="@drawable/bg_row_ripple"
                     android:gravity="center_vertical"
-                    android:orientation="horizontal">
+                    android:minHeight="46dp"
+                    android:orientation="horizontal"
+                    android:paddingHorizontal="16dp"
+                    android:paddingVertical="10dp">
 
                     <TextView
                         android:layout_width="0dp"
@@ -221,15 +228,18 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:background="@drawable/bg_card_group"
-                android:orientation="vertical"
-                android:padding="16dp">
+                android:clipToOutline="true"
+                android:orientation="vertical">
 
                 <!-- Author -->
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:gravity="center_vertical"
-                    android:orientation="horizontal">
+                    android:minHeight="46dp"
+                    android:orientation="horizontal"
+                    android:paddingHorizontal="16dp"
+                    android:paddingVertical="10dp">
 
                     <TextView
                         android:layout_width="0dp"
@@ -250,8 +260,7 @@
                 <View
                     android:layout_width="match_parent"
                     android:layout_height="0.5dp"
-                    android:layout_marginTop="12dp"
-                    android:layout_marginBottom="12dp"
+                    android:layout_marginHorizontal="16dp"
                     android:background="@color/hyper_divider" />
 
                 <!-- License -->
@@ -259,7 +268,10 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:gravity="center_vertical"
-                    android:orientation="horizontal">
+                    android:minHeight="46dp"
+                    android:orientation="horizontal"
+                    android:paddingHorizontal="16dp"
+                    android:paddingVertical="10dp">
 
                     <TextView
                         android:layout_width="0dp"
@@ -280,8 +292,7 @@
                 <View
                     android:layout_width="match_parent"
                     android:layout_height="0.5dp"
-                    android:layout_marginTop="12dp"
-                    android:layout_marginBottom="12dp"
+                    android:layout_marginHorizontal="16dp"
                     android:background="@color/hyper_divider" />
 
                 <!-- GitHub -->
@@ -291,9 +302,12 @@
                     android:layout_height="wrap_content"
                     android:clickable="true"
                     android:focusable="true"
-                    android:foreground="@drawable/bg_item_ripple"
+                    android:foreground="@drawable/bg_row_ripple"
                     android:gravity="center_vertical"
-                    android:orientation="horizontal">
+                    android:minHeight="46dp"
+                    android:orientation="horizontal"
+                    android:paddingHorizontal="16dp"
+                    android:paddingVertical="10dp">
 
                     <TextView
                         android:layout_width="0dp"
@@ -314,8 +328,7 @@
                 <View
                     android:layout_width="match_parent"
                     android:layout_height="0.5dp"
-                    android:layout_marginTop="12dp"
-                    android:layout_marginBottom="12dp"
+                    android:layout_marginHorizontal="16dp"
                     android:background="@color/hyper_divider" />
 
                 <!-- Telegram Channel -->
@@ -325,9 +338,12 @@
                     android:layout_height="wrap_content"
                     android:clickable="true"
                     android:focusable="true"
-                    android:foreground="@drawable/bg_item_ripple"
+                    android:foreground="@drawable/bg_row_ripple"
                     android:gravity="center_vertical"
-                    android:orientation="horizontal">
+                    android:minHeight="46dp"
+                    android:orientation="horizontal"
+                    android:paddingHorizontal="16dp"
+                    android:paddingVertical="10dp">
 
                     <TextView
                         android:layout_width="0dp"
