@@ -24,8 +24,8 @@
     <color name="hyper_undo_action">#3482FF</color>
 
     <!-- 胶囊动作按键 -->
-    <color name="hyper_pill_blue_bg">#182B48</color>
-    <color name="hyper_pill_blue_text">#6EA4FE</color>
+    <color name="hyper_pill_blue_bg">#1F2733</color>
+    <color name="hyper_pill_blue_text">#7AA7F0</color>
     <color name="hyper_pill_grey_bg">#2C2C2E</color>
     <color name="hyper_pill_grey_text">#A0A4AE</color>
     <color name="qs_panel_bg">#26272B</color>
