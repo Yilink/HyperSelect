@@ -8,6 +8,7 @@ import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
+import android.net.Uri
 import android.text.TextUtils
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
@@ -32,12 +33,30 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.doOnPreDraw
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import java.io.ByteArrayOutputStream
 
 /** dp -> px（取整）。 */
 internal fun Context.dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
 /** 自定义 View 里直接用 dp()。 */
 internal fun View.dp(value: Int): Int = context.dp(value)
+
+/** 有字节上限的 UTF-8 文本读取，防止通过文件选择器误选大文件导致主线程卡死或 OOM。 */
+internal fun Context.readUtf8TextBounded(uri: Uri, maxBytes: Int = 2 * 1024 * 1024): String? = runCatching {
+    contentResolver.openInputStream(uri)?.use { input ->
+        val out = ByteArrayOutputStream()
+        val buf = ByteArray(8192)
+        var total = 0
+        while (true) {
+            val read = input.read(buf)
+            if (read <= 0) break
+            total += read
+            if (total > maxBytes) return@runCatching null
+            out.write(buf, 0, read)
+        }
+        out.toString(Charsets.UTF_8.name())
+    }
+}.getOrNull()
 
 internal val HYPER_EASE_OUT = PathInterpolator(0.2f, 0f, 0f, 1f)
 private val HYPER_PRESS_INTERPOLATOR = DecelerateInterpolator()
@@ -393,12 +412,10 @@ internal fun Activity.showHyperConfirmSheet(
     title: String? = null,
     message: String? = null,
     icon: Drawable? = null,
-    positiveText: String,
+    positiveText: String? = null,
     negativeText: String = getString(R.string.action_cancel),
     destructive: Boolean = false,
-    secondaryActionText: String? = null,
-    onSecondaryAction: (() -> Unit)? = null,
-    onPositive: () -> Unit
+    onPositive: (() -> Unit)? = null
 ) {
     val root = createSheetContainer()
     val dialog = AlertDialog.Builder(this).setView(wrapSheetScroll(root)).create()
@@ -446,27 +463,6 @@ internal fun Activity.showHyperConfirmSheet(
         )
     }
 
-    if (!secondaryActionText.isNullOrBlank() && onSecondaryAction != null) {
-        val secondaryBtn = createSheetPillButton(
-            label = secondaryActionText,
-            backgroundRes = R.drawable.bg_btn_sheet_neutral,
-            textColor = ContextCompat.getColor(this, R.color.hyper_text_primary),
-            bold = true
-        ) {
-            dialog.dismiss()
-            onSecondaryAction()
-        }
-        root.addView(
-            secondaryBtn,
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(46)).apply {
-                topMargin = dp(18)
-            }
-        )
-    }
-
-    val buttonRow = LinearLayout(this).apply {
-        orientation = LinearLayout.HORIZONTAL
-    }
     val cancelBtn = createSheetPillButton(
         label = negativeText,
         backgroundRes = R.drawable.bg_btn_sheet_neutral,
@@ -475,29 +471,42 @@ internal fun Activity.showHyperConfirmSheet(
     ) {
         dialog.dismiss()
     }
-    val confirmBtn = createSheetPillButton(
-        label = positiveText,
-        backgroundRes = if (destructive) R.drawable.bg_btn_sheet_danger else R.drawable.bg_intro_btn,
-        textColor = Color.WHITE,
-        bold = true
-    ) {
-        dialog.dismiss()
-        onPositive()
-    }
-    buttonRow.addView(
-        cancelBtn,
-        LinearLayout.LayoutParams(0, dp(46), 1f).apply { marginEnd = dp(10) }
-    )
-    buttonRow.addView(
-        confirmBtn,
-        LinearLayout.LayoutParams(0, dp(46), 1f)
-    )
-    root.addView(
-        buttonRow,
-        LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-            topMargin = if (!secondaryActionText.isNullOrBlank()) dp(10) else dp(22)
+
+    if (!positiveText.isNullOrBlank() && onPositive != null) {
+        val buttonRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
         }
-    )
+        val confirmBtn = createSheetPillButton(
+            label = positiveText,
+            backgroundRes = if (destructive) R.drawable.bg_btn_sheet_danger else R.drawable.bg_intro_btn,
+            textColor = Color.WHITE,
+            bold = true
+        ) {
+            dialog.dismiss()
+            onPositive()
+        }
+        buttonRow.addView(
+            cancelBtn,
+            LinearLayout.LayoutParams(0, dp(46), 1f).apply { marginEnd = dp(10) }
+        )
+        buttonRow.addView(
+            confirmBtn,
+            LinearLayout.LayoutParams(0, dp(46), 1f)
+        )
+        root.addView(
+            buttonRow,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(22)
+            }
+        )
+    } else {
+        root.addView(
+            cancelBtn,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(46)).apply {
+                topMargin = dp(22)
+            }
+        )
+    }
 
     showHyperSheet(dialog)
 }

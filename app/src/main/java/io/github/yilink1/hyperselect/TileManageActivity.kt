@@ -126,31 +126,29 @@ class TileManageActivity : ManageListActivity() {
     }
 
     override fun onItemClick(item: TextActionItem) {
-        val toggleActionTitle = if (item.isTileAdded) {
-            getString(R.string.action_remove_tile)
-        } else {
-            getString(R.string.action_add_to_qs)
-        }
-
         val desc = buildString {
             if (item.appName.isNotBlank()) append(item.appName).append("\n")
             append(item.componentName)
         }
 
-        showHyperConfirmSheet(
-            title = item.label,
-            message = desc,
-            icon = item.icon,
-            positiveText = getString(R.string.action_launch_app),
-            secondaryActionText = toggleActionTitle,
-            onSecondaryAction = { onToggleTileQs(item) }
-        ) {
-            val launchIntent = packageManager.getLaunchIntentForPackage(item.packageName)
-            if (launchIntent != null) {
-                startActivity(launchIntent)
-            } else {
-                Toast.makeText(this, R.string.empty_no_apps_available_tile, Toast.LENGTH_SHORT).show()
+        val launchIntent = packageManager.getLaunchIntentForPackage(item.packageName)
+        if (launchIntent != null) {
+            showHyperConfirmSheet(
+                title = item.label,
+                message = desc,
+                icon = item.icon,
+                positiveText = getString(R.string.action_launch_app)
+            ) {
+                runCatching { startActivity(launchIntent) }.onFailure {
+                    Toast.makeText(this, R.string.tile_app_launch_failed, Toast.LENGTH_SHORT).show()
+                }
             }
+        } else {
+            showHyperConfirmSheet(
+                title = item.label,
+                message = desc,
+                icon = item.icon
+            )
         }
     }
 

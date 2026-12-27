@@ -52,6 +52,7 @@
     <string name="tile_snapshot_empty">此快照没有可恢复的磁贴配置</string>
     <string name="dialog_tile_click_title">快捷磁贴详情</string>
     <string name="action_launch_app">打开所属应用</string>
+    <string name="tile_app_launch_failed">无法打开所属应用</string>
     <string name="action_remove_tile">从控制中心移除</string>
     <string name="action_add_to_qs">添加至控制中心</string>
     <string name="title_tile_backup">布局备份</string>

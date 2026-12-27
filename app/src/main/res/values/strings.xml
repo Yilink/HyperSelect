@@ -52,6 +52,7 @@
     <string name="tile_snapshot_empty">This snapshot contains no tiles to restore.</string>
     <string name="dialog_tile_click_title">Tile Details</string>
     <string name="action_launch_app">Open app</string>
+    <string name="tile_app_launch_failed">Unable to open app</string>
     <string name="action_remove_tile">Remove from Control Center</string>
     <string name="action_add_to_qs">Add to Control Center</string>
     <string name="title_tile_backup">Layout Backup</string>

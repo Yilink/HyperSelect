@@ -44,11 +44,7 @@ class TileBackupActivity : AppCompatActivity() {
         ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) {
-            val json = runCatching {
-                contentResolver.openInputStream(uri)?.use { inputStream ->
-                    inputStream.bufferedReader(Charsets.UTF_8).readText()
-                }
-            }.getOrNull()
+            val json = readUtf8TextBounded(uri)
             val imported = json?.let { TileBackupStore.importFromJson(it) }
             if (imported.isNullOrEmpty()) {
                 Toast.makeText(this, R.string.toast_import_invalid, Toast.LENGTH_SHORT).show()

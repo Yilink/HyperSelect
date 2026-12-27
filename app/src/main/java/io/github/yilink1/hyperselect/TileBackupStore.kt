@@ -200,13 +200,17 @@ object TileBackupStore {
                 val arr = root.optJSONArray("items")
                 if (arr != null) {
                     for (i in 0 until arr.length()) {
-                        list.add(TileBackupItem.fromJson(arr.getJSONObject(i)))
+                        val obj = arr.optJSONObject(i) ?: continue
+                        val item = TileBackupItem.fromJson(obj)
+                        if (item.tiles.isNotBlank()) list.add(item)
                     }
                 }
             } else if (trimmed.startsWith("[")) {
                 val arr = JSONArray(trimmed)
                 for (i in 0 until arr.length()) {
-                    list.add(TileBackupItem.fromJson(arr.getJSONObject(i)))
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val item = TileBackupItem.fromJson(obj)
+                    if (item.tiles.isNotBlank()) list.add(item)
                 }
             }
             if (list.isEmpty()) null else list

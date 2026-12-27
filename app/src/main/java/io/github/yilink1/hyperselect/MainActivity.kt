@@ -1,7 +1,6 @@
 package io.github.yilink1.hyperselect
 
 import android.content.Intent
-import android.net.Uri
 import android.os.Bundle
 import android.view.View
 import android.widget.ScrollView
@@ -10,7 +9,6 @@ import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
-import java.io.ByteArrayOutputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -183,22 +181,6 @@ class MainActivity : AppCompatActivity() {
         val dateStr = SimpleDateFormat("yyyyMMdd_HHmm", Locale.getDefault()).format(Date())
         exportConfigLauncher.launch("HyperSelect_Config_$dateStr.json")
     }
-
-    private fun readUtf8TextBounded(uri: Uri, maxBytes: Int = 2 * 1024 * 1024): String? = runCatching {
-        contentResolver.openInputStream(uri)?.use { input ->
-            val out = ByteArrayOutputStream()
-            val buf = ByteArray(8192)
-            var total = 0
-            while (true) {
-                val read = input.read(buf)
-                if (read <= 0) break
-                total += read
-                if (total > maxBytes) return@runCatching null
-                out.write(buf, 0, read)
-            }
-            out.toString(Charsets.UTF_8.name())
-        }
-    }.getOrNull()
 
     private fun showImportConfirmDialog(data: ConfigBackupData) {
         val summary = buildImportSummary(data)

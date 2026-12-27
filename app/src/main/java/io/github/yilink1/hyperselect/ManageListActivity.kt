@@ -307,7 +307,7 @@ abstract class ManageListActivity : AppCompatActivity() {
                 ?: cInfo.loadLabel(pm)?.toString()
                 ?: cInfo.name
 
-            val groupKey = "$pkg\u0000$label"
+            val groupKey = if (isTileMode) component else "$pkg\u0000$label"
             val group = rawMap.getOrPut(groupKey) {
                 // 磁贴图标直接从目标应用资源加载，避免 HyperOS 主题给非启动器图标套白色方底。
                 val rawTileIcon = if (isTileMode) runCatching {
@@ -493,21 +493,21 @@ abstract class ManageListActivity : AppCompatActivity() {
     protected fun saveRules() {
         if (!loaded) return
         val newBlacklist = HashSet<String>()
-        val newOrder = ArrayList<String>()
+        val newOrderSet = LinkedHashSet<String>()
 
         if (enablePinnedSection) {
             val limit = pinnedCount.coerceAtMost(visible.size)
             for (i in 0 until limit) {
-                newOrder.add(visible[i].componentName)
+                newOrderSet.addAll(visible[i].components)
             }
         } else {
-            for (item in visible) newOrder.add(item.componentName)
+            for (item in visible) newOrderSet.addAll(item.components)
         }
 
         for (item in hidden) {
             newBlacklist.addAll(item.components)
         }
-        val config = applyExtra(withRules(RuleStore.load(this), newBlacklist, newOrder))
+        val config = applyExtra(withRules(RuleStore.load(this), newBlacklist, ArrayList(newOrderSet)))
         RuleStore.save(this, config)
         contentResolver.notifyChange(ConfigProvider.CONTENT_URI, null)
     }
