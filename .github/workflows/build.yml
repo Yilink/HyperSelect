@@ -66,6 +66,9 @@ jobs:
             echo "Generated fallback debug keystore for unsigned PR build"
           fi
 
+      - name: Run Unit Tests
+        run: ./gradlew testDebugUnitTest --stacktrace
+
       - name: Build with Gradle
         env:
           ALIAS: ${{ secrets.ALIAS }}

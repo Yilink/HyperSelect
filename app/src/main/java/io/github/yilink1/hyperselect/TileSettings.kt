@@ -15,7 +15,7 @@ internal object TileSettings {
     const val WRITTEN = "written"
     const val MISSING_LAYOUT = "missing_layout"
 
-    private val settingsUri = Uri.parse("content://${Settings.AUTHORITY}")
+    private val settingsUri by lazy { Uri.parse("content://${Settings.AUTHORITY}") }
 
     enum class UpdateResult { SUCCESS, LAYOUT_UNAVAILABLE, MISSING_LAYOUT, WRITE_FAILED }
 
