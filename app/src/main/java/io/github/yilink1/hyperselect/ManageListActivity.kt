@@ -640,6 +640,7 @@ abstract class ManageListActivity : AppCompatActivity() {
     private var preSearchAnchors: List<Anchor> = emptyList()
     private var isAtTopBeforeSearch = false
     private var hasScrolledInSearch = false
+    private var searchAnimSeq = 0
 
     private fun componentOf(row: ManageRow?): String? = when (row) {
         is ManageRow.Pinned -> row.item.componentName
@@ -695,12 +696,30 @@ abstract class ManageListActivity : AppCompatActivity() {
     /** 必须在 refreshRows() 之后调用 */
     private fun restoreAnchors(anchors: List<Anchor>, isOpening: Boolean) {
         val lm = recyclerView.layoutManager as LinearLayoutManager
+        val seq = ++searchAnimSeq
         recyclerView.animate().cancel()
         recyclerView.translationY = 0f
+        recyclerView.alpha = 1f
 
         // 如果原本就在顶部区域：进入搜索直接第 0 项贴紧顶栏；退出搜索坚决完整露出第 0 项 Header 说明，绝不被吸掉覆盖！
         if (isAtTopBeforeSearch) {
             lm.scrollToPositionWithOffset(0, 0)
+            if (adapter.itemCount > 0) {
+                val startOffsetY = if (isOpening) dp(20).toFloat() else -dp(16).toFloat()
+                val startAlpha = if (isOpening) 0.78f else 0.82f
+                val duration = if (isOpening) 160L else 150L
+                recyclerView.doOnPreDraw {
+                    if (seq != searchAnimSeq) return@doOnPreDraw
+                    recyclerView.translationY = startOffsetY
+                    recyclerView.alpha = startAlpha
+                    recyclerView.animate()
+                        .translationY(0f)
+                        .alpha(1f)
+                        .setDuration(duration)
+                        .setInterpolator(HYPER_EASE_OUT)
+                        .start()
+                }
+            }
             return
         }
 
@@ -720,6 +739,7 @@ abstract class ManageListActivity : AppCompatActivity() {
         val initialScreenY = anchor.screenTop
 
         recyclerView.doOnPreDraw {
+            if (seq != searchAnimSeq) return@doOnPreDraw
             val loc = IntArray(2)
             val currentV = lm.findViewByPosition(pos) ?: return@doOnPreDraw
             currentV.getLocationOnScreen(loc)
@@ -746,6 +766,12 @@ abstract class ManageListActivity : AppCompatActivity() {
         searchOpen = true
         searchBackCallback.isEnabled = true
         headerBar.visibility = View.GONE
+        segment.animate().cancel()
+        segment.alpha = 1f
+        segment.translationY = 0f
+        tvHint.animate().cancel()
+        tvHint.alpha = 1f
+        tvHint.translationY = 0f
         searchBox.animate().cancel()
         searchBox.alpha = 0f
         searchBox.scaleX = 0.96f
@@ -782,6 +808,10 @@ abstract class ManageListActivity : AppCompatActivity() {
             .setInterpolator(HYPER_EASE_OUT)
             .start()
         refreshRows()
+        animateChromeIn(segment)
+        if (tvHint.visibility == View.VISIBLE) {
+            animateChromeIn(tvHint)
+        }
 
         if (hasScrolledInSearch) {
             // 用户在搜索里划动过了：视觉焦点已经变了，按用户当前看着的卡片退回到普通列表，不生硬拖回原点
@@ -791,6 +821,18 @@ abstract class ManageListActivity : AppCompatActivity() {
             // 用户原地进出：零误差完美复原
             restoreAnchors(preSearchAnchors, false)
         }
+    }
+
+    private fun animateChromeIn(view: View) {
+        view.animate().cancel()
+        view.alpha = 0f
+        view.translationY = -dp(6).toFloat()
+        view.animate()
+            .alpha(1f)
+            .translationY(0f)
+            .setDuration(140L)
+            .setInterpolator(HYPER_EASE_OUT)
+            .start()
     }
 
     // ───────── 卡片动作（置顶 / 收纳 / 恢复） ─────────
