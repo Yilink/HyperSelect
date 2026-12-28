@@ -201,17 +201,29 @@ abstract class ManageListActivity : AppCompatActivity() {
             val bars = insets.hyperSystemAndCutoutInsets()
             val imeBottom = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom
             val bottomInset = maxOf(bars.bottom, imeBottom)
-            view.setPadding(bars.left, bars.top, bars.right, 0)
-            recyclerView.setPadding(
-                recyclerView.paddingLeft,
-                recyclerView.paddingTop,
-                recyclerView.paddingRight,
-                dp(24) + bottomInset
-            )
+            if (view.paddingLeft != bars.left || view.paddingTop != bars.top ||
+                view.paddingRight != bars.right || view.paddingBottom != 0
+            ) {
+                view.setPadding(bars.left, bars.top, bars.right, 0)
+            }
+            val rvBottom = dp(24) + bottomInset
+            if (recyclerView.paddingBottom != rvBottom) {
+                recyclerView.setPadding(
+                    recyclerView.paddingLeft,
+                    recyclerView.paddingTop,
+                    recyclerView.paddingRight,
+                    rvBottom
+                )
+            }
             val undoLp = undoBar.layoutParams as ViewGroup.MarginLayoutParams
-            undoLp.bottomMargin = dp(28) + bottomInset
-            undoBar.layoutParams = undoLp
-            tvEmpty.setPadding(0, 0, 0, imeBottom)
+            val undoBottom = dp(28) + bottomInset
+            if (undoLp.bottomMargin != undoBottom) {
+                undoLp.bottomMargin = undoBottom
+                undoBar.layoutParams = undoLp
+            }
+            if (tvEmpty.paddingBottom != imeBottom) {
+                tvEmpty.setPadding(0, 0, 0, imeBottom)
+            }
             insets
         }
         segment.viewTreeObserver.addOnPreDrawListener(object : ViewTreeObserver.OnPreDrawListener {
@@ -706,12 +718,11 @@ abstract class ManageListActivity : AppCompatActivity() {
             lm.scrollToPositionWithOffset(0, 0)
             if (adapter.itemCount > 0) {
                 val startOffsetY = if (isOpening) dp(20).toFloat() else -dp(16).toFloat()
-                val startAlpha = if (isOpening) 0.78f else 0.82f
-                val duration = if (isOpening) 160L else 150L
+                val duration = if (isOpening) 180L else 170L
                 recyclerView.doOnPreDraw {
                     if (seq != searchAnimSeq) return@doOnPreDraw
                     recyclerView.translationY = startOffsetY
-                    recyclerView.alpha = startAlpha
+                    recyclerView.alpha = 0.92f
                     recyclerView.animate()
                         .translationY(0f)
                         .alpha(1f)
@@ -750,8 +761,8 @@ abstract class ManageListActivity : AppCompatActivity() {
                 recyclerView.translationY = delta.toFloat()
                 recyclerView.animate()
                     .translationY(0f)
-                    .setDuration(150L)
-                    .setInterpolator(DecelerateInterpolator())
+                    .setDuration(180L)
+                    .setInterpolator(HYPER_EASE_OUT)
                     .start()
             }
         }
