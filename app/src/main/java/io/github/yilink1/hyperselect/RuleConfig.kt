@@ -114,66 +114,32 @@ data class RuleConfig(
             if (jsonStr.isNullOrBlank()) return RuleConfig()
             return runCatching {
                 val root = JSONObject(jsonStr)
-                val blacklistSet = HashSet<String>()
-                val orderList = ArrayList<String>()
-                val shareBlacklistSet = HashSet<String>()
-                val shareOrderList = ArrayList<String>()
-                val openWithBlacklistSet = HashSet<String>()
-                val openWithOrderList = ArrayList<String>()
-                val tileBlacklistSet = HashSet<String>()
-                val shortcutBlacklistSet = HashSet<String>()
 
-                root.optJSONArray("blacklist")?.let { arr ->
-                    for (i in 0 until arr.length()) blacklistSet.add(arr.getString(i))
-                }
-
-                root.optJSONArray("order")?.let { arr ->
-                    for (i in 0 until arr.length()) orderList.add(arr.getString(i))
-                }
-
-                val blockAiWriting = root.optBoolean("blockAiWriting", true)
-                val debugLogging = root.optBoolean("debugLogging", false)
-
-                root.optJSONArray("shareBlacklist")?.let { arr ->
-                    for (i in 0 until arr.length()) shareBlacklistSet.add(arr.getString(i))
-                }
-
-                root.optJSONArray("shareOrder")?.let { arr ->
-                    for (i in 0 until arr.length()) shareOrderList.add(arr.getString(i))
-                }
-
-                root.optJSONArray("openWithBlacklist")?.let { arr ->
-                    for (i in 0 until arr.length()) openWithBlacklistSet.add(arr.getString(i))
-                }
-
-                root.optJSONArray("openWithOrder")?.let { arr ->
-                    for (i in 0 until arr.length()) openWithOrderList.add(arr.getString(i))
-                }
-
-                root.optJSONArray("tileBlacklist")?.let { arr ->
-                    for (i in 0 until arr.length()) tileBlacklistSet.add(arr.getString(i))
-                }
-
-                val hideMiShare = root.optBoolean("hideMiShare", false)
-                val hideDirectShare = root.optBoolean("hideDirectShare", false)
-
-                root.optJSONArray("shortcutBlacklist")?.let { arr ->
-                    for (i in 0 until arr.length()) shortcutBlacklistSet.add(arr.getString(i))
+                fun lenientStrings(array: JSONArray?): List<String> {
+                    if (array == null) return emptyList()
+                    val result = ArrayList<String>(array.length())
+                    for (i in 0 until array.length()) {
+                        val value = array.opt(i)
+                        if (value is String && value.isNotBlank()) {
+                            result.add(value)
+                        }
+                    }
+                    return result
                 }
 
                 RuleConfig(
-                    blacklist = blacklistSet,
-                    customOrder = orderList,
-                    blockAiWriting = blockAiWriting,
-                    debugLogging = debugLogging,
-                    shareBlacklist = shareBlacklistSet,
-                    shareCustomOrder = shareOrderList,
-                    openWithBlacklist = openWithBlacklistSet,
-                    openWithCustomOrder = openWithOrderList,
-                    tileBlacklist = tileBlacklistSet,
-                    hideMiShare = hideMiShare,
-                    hideDirectShare = hideDirectShare,
-                    shortcutBlacklist = shortcutBlacklistSet
+                    blacklist = lenientStrings(root.optJSONArray("blacklist")).toSet(),
+                    customOrder = lenientStrings(root.optJSONArray("order")),
+                    blockAiWriting = root.optBoolean("blockAiWriting", true),
+                    debugLogging = root.optBoolean("debugLogging", false),
+                    shareBlacklist = lenientStrings(root.optJSONArray("shareBlacklist")).toSet(),
+                    shareCustomOrder = lenientStrings(root.optJSONArray("shareOrder")),
+                    openWithBlacklist = lenientStrings(root.optJSONArray("openWithBlacklist")).toSet(),
+                    openWithCustomOrder = lenientStrings(root.optJSONArray("openWithOrder")),
+                    tileBlacklist = lenientStrings(root.optJSONArray("tileBlacklist")).toSet(),
+                    hideMiShare = root.optBoolean("hideMiShare", false),
+                    hideDirectShare = root.optBoolean("hideDirectShare", false),
+                    shortcutBlacklist = lenientStrings(root.optJSONArray("shortcutBlacklist")).toSet()
                 )
             }.getOrDefault(RuleConfig())
         }

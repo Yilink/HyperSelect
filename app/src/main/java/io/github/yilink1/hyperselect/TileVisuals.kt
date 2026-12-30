@@ -196,46 +196,48 @@ object TileVisuals {
         return runCatching {
             val canvasSize = 144
             val bmp = Bitmap.createBitmap(canvasSize, canvasSize, Bitmap.Config.ARGB_8888)
-            val canvas = Canvas(bmp)
-            val copy = (runCatching { drawable.constantState?.newDrawable() }.getOrNull() ?: drawable).mutate()
-            copy.setBounds(0, 0, canvasSize, canvasSize)
-            copy.draw(canvas)
+            try {
+                val canvas = Canvas(bmp)
+                val copy = (runCatching { drawable.constantState?.newDrawable() }.getOrNull() ?: drawable).mutate()
+                copy.setBounds(0, 0, canvasSize, canvasSize)
+                copy.draw(canvas)
 
-            var minX = canvasSize
-            var minY = canvasSize
-            var maxX = -1
-            var maxY = -1
-            for (y in 0 until canvasSize) {
-                for (x in 0 until canvasSize) {
-                    if (Color.alpha(bmp.getPixel(x, y)) > 20) {
-                        if (x < minX) minX = x
-                        if (x > maxX) maxX = x
-                        if (y < minY) minY = y
-                        if (y > maxY) maxY = y
+                var minX = canvasSize
+                var minY = canvasSize
+                var maxX = -1
+                var maxY = -1
+                for (y in 0 until canvasSize) {
+                    for (x in 0 until canvasSize) {
+                        if (Color.alpha(bmp.getPixel(x, y)) > 20) {
+                            if (x < minX) minX = x
+                            if (x > maxX) maxX = x
+                            if (y < minY) minY = y
+                            if (y > maxY) maxY = y
+                        }
                     }
                 }
-            }
-            if (maxX < minX || maxY < minY) {
-                bmp.recycle()
-                return@runCatching drawable
-            }
+                if (maxX < minX || maxY < minY) {
+                    return@runCatching drawable
+                }
 
-            val contentW = maxX - minX + 1
-            val contentH = maxY - minY + 1
-            val maxDim = maxOf(contentW, contentH)
-            val outSize = (maxDim * 1.24f).toInt().coerceAtLeast(1)
-            val out = Bitmap.createBitmap(outSize, outSize, Bitmap.Config.ARGB_8888)
-            val outCanvas = Canvas(out)
-            val dstLeft = (outSize - contentW) / 2
-            val dstTop = (outSize - contentH) / 2
-            outCanvas.drawBitmap(
-                bmp,
-                Rect(minX, minY, maxX + 1, maxY + 1),
-                Rect(dstLeft, dstTop, dstLeft + contentW, dstTop + contentH),
-                Paint(Paint.FILTER_BITMAP_FLAG)
-            )
-            bmp.recycle()
-            BitmapDrawable(context.resources, out)
+                val contentW = maxX - minX + 1
+                val contentH = maxY - minY + 1
+                val maxDim = maxOf(contentW, contentH)
+                val outSize = (maxDim * 1.24f).toInt().coerceAtLeast(1)
+                val out = Bitmap.createBitmap(outSize, outSize, Bitmap.Config.ARGB_8888)
+                val outCanvas = Canvas(out)
+                val dstLeft = (outSize - contentW) / 2
+                val dstTop = (outSize - contentH) / 2
+                outCanvas.drawBitmap(
+                    bmp,
+                    Rect(minX, minY, maxX + 1, maxY + 1),
+                    Rect(dstLeft, dstTop, dstLeft + contentW, dstTop + contentH),
+                    Paint(Paint.FILTER_BITMAP_FLAG)
+                )
+                BitmapDrawable(context.resources, out)
+            } finally {
+                bmp.recycle()
+            }
         }.getOrDefault(drawable)
     }
 

@@ -23,11 +23,15 @@ data class TileBackupItem(
 
     companion object {
         fun fromJson(obj: JSONObject, fallbackName: String = ""): TileBackupItem {
+            val rawId = obj.opt("id") as? String
+            val rawName = obj.opt("name") as? String
+            val rawTiles = obj.opt("tiles") as? String
+            val rawTimestamp = (obj.opt("timestamp") as? Number)?.toLong()
             return TileBackupItem(
-                id = obj.optString("id", UUID.randomUUID().toString()),
-                name = obj.optString("name").ifBlank { fallbackName },
-                timestamp = obj.optLong("timestamp", System.currentTimeMillis()),
-                tiles = obj.optString("tiles", "")
+                id = rawId?.takeIf { it.isNotBlank() } ?: UUID.randomUUID().toString(),
+                name = rawName?.takeIf { it.isNotBlank() } ?: fallbackName,
+                timestamp = rawTimestamp ?: System.currentTimeMillis(),
+                tiles = rawTiles.orEmpty()
             )
         }
     }
@@ -35,6 +39,12 @@ data class TileBackupItem(
 
 object TileBackupStore {
     private const val PREF_KEY_BACKUPS = "tile_layout_backups"
+    internal const val PREF_KEY_BACKUPS_CORRUPT_BACKUP = "tile_layout_backups_corrupt_backup"
+
+    internal fun shouldBackupCorruptBackups(rawJson: String?): Boolean {
+        if (rawJson.isNullOrBlank()) return false
+        return runCatching { JSONArray(rawJson) }.isFailure
+    }
 
     private val SYSTEM_TILE_NAME_RES = mapOf(
         "wifi" to R.string.tile_sys_wifi,
@@ -112,17 +122,26 @@ object TileBackupStore {
         runCatching {
             val arr = JSONArray(jsonStr)
             for (i in 0 until arr.length()) {
-                val obj = arr.getJSONObject(i)
-                list.add(TileBackupItem.fromJson(obj, fallbackName))
+                val obj = arr.optJSONObject(i) ?: continue
+                val item = TileBackupItem.fromJson(obj, fallbackName)
+                if (TileSettings.hasTiles(item.tiles)) {
+                    list.add(item)
+                }
             }
         }
         return list
     }
 
     fun saveBackups(context: Context, list: List<TileBackupItem>) {
+        val prefs = RuleStore.getPrefs(context)
+        val editor = prefs.edit()
+        val existing = prefs.getString(PREF_KEY_BACKUPS, null)
+        if (shouldBackupCorruptBackups(existing)) {
+            editor.putString(PREF_KEY_BACKUPS_CORRUPT_BACKUP, existing)
+        }
         val arr = JSONArray()
         list.forEach { arr.put(it.toJson()) }
-        RuleStore.getPrefs(context).edit().putString(PREF_KEY_BACKUPS, arr.toString()).apply()
+        editor.putString(PREF_KEY_BACKUPS, arr.toString()).apply()
     }
 
     fun addBackup(context: Context, item: TileBackupItem) {
@@ -202,7 +221,7 @@ object TileBackupStore {
                     for (i in 0 until arr.length()) {
                         val obj = arr.optJSONObject(i) ?: continue
                         val item = TileBackupItem.fromJson(obj)
-                        if (item.tiles.isNotBlank()) list.add(item)
+                        if (TileSettings.hasTiles(item.tiles)) list.add(item)
                     }
                 }
             } else if (trimmed.startsWith("[")) {
@@ -210,7 +229,7 @@ object TileBackupStore {
                 for (i in 0 until arr.length()) {
                     val obj = arr.optJSONObject(i) ?: continue
                     val item = TileBackupItem.fromJson(obj)
-                    if (item.tiles.isNotBlank()) list.add(item)
+                    if (TileSettings.hasTiles(item.tiles)) list.add(item)
                 }
             }
             if (list.isEmpty()) null else list

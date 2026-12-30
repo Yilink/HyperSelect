@@ -45,7 +45,7 @@ class ConfigProvider : ContentProvider() {
                     RuleStore.saveSystemReadReceipt(ctx)
                     extras?.getString(EXTRA_QS_TILES)?.let { RuleStore.saveQsTiles(ctx, it) }
                 }
-                val config = RuleStore.load(ctx)
+                val config = RuleStore.loadForProvider(ctx) ?: return null
                 Bundle().apply {
                     putString(EXTRA_RULES_JSON, config.toJson())
                 }

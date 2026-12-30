@@ -154,4 +154,184 @@ class CoreLogicUnitTest {
         assertNotNull(TileVisuals.splitSpecs(""))
         assertTrue(TileVisuals.splitSpecs("wifi,cell,edit").isEmpty())
     }
+
+    @Test
+    fun ruleConfigFromJsonToleratesNullAndNonStringElements() {
+        val json = """
+            {
+              "blacklist": ["a/.B", null, 123, "   "],
+              "order": ["a/.C", null],
+              "blockAiWriting": false,
+              "shareBlacklist": [null, "s/.B"],
+              "hideMiShare": true,
+              "shortcutBlacklist": ["pkg/shortcut.1", false]
+            }
+        """.trimIndent()
+        val parsed = RuleConfig.fromJson(json)
+        assertEquals(setOf("a/.B"), parsed.blacklist)
+        assertEquals(listOf("a/.C"), parsed.customOrder)
+        assertFalse(parsed.blockAiWriting)
+        assertEquals(setOf("s/.B"), parsed.shareBlacklist)
+        assertTrue(parsed.hideMiShare)
+        assertEquals(setOf("pkg/shortcut.1"), parsed.shortcutBlacklist)
+    }
+
+    @Test
+    fun corruptConfigBackupGuardsTriggerOnlyOnUnparseableExistingData() {
+        assertFalse(RuleStore.shouldBackupCorruptConfig(null))
+        assertFalse(RuleStore.shouldBackupCorruptConfig(""))
+        assertFalse(RuleStore.shouldBackupCorruptConfig("   "))
+        assertFalse(RuleStore.shouldBackupCorruptConfig(RuleConfig().toJson()))
+        assertTrue(RuleStore.shouldBackupCorruptConfig("{corrupt"))
+        assertTrue(RuleStore.shouldBackupCorruptConfig("""{"blacklist":[123],"order":[]}"""))
+        assertTrue(RuleStore.shouldBackupCorruptConfig("""{"futureSchema":true}"""))
+
+        assertFalse(TileBackupStore.shouldBackupCorruptBackups(null))
+        assertFalse(TileBackupStore.shouldBackupCorruptBackups("  "))
+        assertFalse(TileBackupStore.shouldBackupCorruptBackups("[]"))
+        assertTrue(TileBackupStore.shouldBackupCorruptBackups("{not-an-array}"))
+        assertTrue(TileBackupStore.shouldBackupCorruptBackups("truncated"))
+    }
+
+    @Test
+    fun bootSessionUsesMonotonicBootCountImmuneToNtpDriftWithTimeFallback() {
+        // Same BOOT_COUNT stays active even if wall clock / NTP shifts by hours
+        assertTrue(
+            RuleStore.isBootSessionActive(
+                currentBootCount = 42,
+                storedBootCount = 42,
+                currentBootTimeMs = 1_700_000_000_000L,
+                storedBootTimeMs = 1_700_003_600_000L
+            )
+        )
+        // Incremented BOOT_COUNT (reboot / soft reboot) marks inactive even with identical clock
+        assertFalse(
+            RuleStore.isBootSessionActive(
+                currentBootCount = 43,
+                storedBootCount = 42,
+                currentBootTimeMs = 1_700_000_000_000L,
+                storedBootTimeMs = 1_700_000_000_000L
+            )
+        )
+        // Fallback when BOOT_COUNT is unavailable (-1): 10s tolerance window applies
+        assertTrue(
+            RuleStore.isBootSessionActive(
+                currentBootCount = -1,
+                storedBootCount = -1,
+                currentBootTimeMs = 1_000_000L,
+                storedBootTimeMs = 1_000_000L + RuleStore.BOOT_TIME_TOLERANCE_MS
+            )
+        )
+        assertFalse(
+            RuleStore.isBootSessionActive(
+                currentBootCount = -1,
+                storedBootCount = -1,
+                currentBootTimeMs = 1_000_000L,
+                storedBootTimeMs = 1_000_000L + RuleStore.BOOT_TIME_TOLERANCE_MS + 1L
+            )
+        )
+        assertFalse(
+            RuleStore.isBootSessionActive(
+                currentBootCount = -1,
+                storedBootCount = -1,
+                currentBootTimeMs = 1_000_000L,
+                storedBootTimeMs = -1L
+            )
+        )
+    }
+
+    @Test
+    fun tileBackupImportRejectsJsonNullFieldsAndEditOnlySnapshots() {
+        val nullFieldsJson = """
+            {
+              "type": "hyperselect_tile_backups",
+              "items": [
+                {"id": null, "name": null, "timestamp": null, "tiles": null},
+                {"id": "", "name": "", "tiles": " , edit , "}
+              ]
+            }
+        """.trimIndent()
+        assertNull(TileBackupStore.importFromJson(nullFieldsJson))
+
+        val configWithNullTile = """
+            {
+              "type": "hyperselect_config",
+              "version": 1,
+              "config": {"blacklist": [], "order": []},
+              "tileBackups": [
+                {"id": null, "name": null, "tiles": null},
+                {"id": null, "name": null, "tiles": "edit"},
+                {"id": null, "name": null, "tiles": "bt,nfc"}
+              ]
+            }
+        """.trimIndent()
+        val parsed = requireNotNull(ConfigBackup.importFromJson(configWithNullTile, fallbackSnapshotName = "Unnamed"))
+        assertEquals(1, parsed.tileBackups.size)
+        assertEquals("Unnamed", parsed.tileBackups[0].name)
+        assertTrue(parsed.tileBackups[0].id.isNotBlank() && parsed.tileBackups[0].id != "null")
+        assertEquals("bt,nfc", parsed.tileBackups[0].tiles)
+    }
+
+    @Test
+    fun removedViewTargetsIsolatedAcrossDialogScopesAndTtl() {
+        val buffer = RemovedTargetsBuffer<String>(ttlMs = 600_000L)
+        val pdfScope = HookPolicy.buildIntentSignature(
+            action = "android.intent.action.VIEW",
+            mimeType = "application/pdf",
+            scheme = "content",
+            host = null,
+            lastPathSegment = "a.pdf"
+        )
+        val webScope = HookPolicy.buildIntentSignature(
+            action = "android.intent.action.VIEW",
+            mimeType = null,
+            scheme = "https",
+            host = "github.com",
+            lastPathSegment = "repo"
+        )
+        val otherHostWebScope = HookPolicy.buildIntentSignature(
+            action = "android.intent.action.VIEW",
+            mimeType = null,
+            scheme = "https",
+            host = "b23.tv",
+            lastPathSegment = "abc"
+        )
+        val sendScope = HookPolicy.buildIntentSignature(
+            action = "android.intent.action.SEND",
+            mimeType = "text/plain",
+            scheme = null,
+            host = null
+        )
+
+        // Same dialog multi-pass (sort -> processSortedList -> MiuiChooserGrid) keeps targets
+        buffer.syncScope(pdfScope)
+        buffer.record(listOf("com.wps/.PdfViewer"), nowMs = 1_000L, scope = pdfScope)
+        buffer.syncScope(pdfScope)
+        buffer.record(emptyList(), nowMs = 1_050L, scope = null)
+        assertEquals(listOf("com.wps/.PdfViewer"), buffer.take(nowMs = 2_000L))
+        assertTrue("take() must consume stored targets", buffer.take(nowMs = 2_001L).isEmpty())
+
+        // Cross-dialog switch (PDF dismissed -> HTTPS "Always") must clear stale PDF target
+        buffer.syncScope(pdfScope)
+        buffer.record(listOf("com.wps/.PdfViewer"), nowMs = 3_000L, scope = pdfScope)
+        buffer.syncScope(webScope)
+        assertTrue(buffer.take(nowMs = 4_000L).isEmpty())
+
+        // Different HTTPS host clears stale targets from previous host
+        buffer.syncScope(webScope)
+        buffer.record(listOf("com.browser/.A"), nowMs = 5_000L, scope = webScope)
+        buffer.syncScope(otherHostWebScope)
+        assertTrue(buffer.take(nowMs = 5_100L).isEmpty())
+
+        // VIEW -> SEND clears stale targets
+        buffer.syncScope(webScope)
+        buffer.record(listOf("com.browser/.A"), nowMs = 6_000L, scope = webScope)
+        buffer.syncScope(sendScope)
+        assertTrue(buffer.take(nowMs = 6_100L).isEmpty())
+
+        // TTL expiration drops stale targets
+        buffer.syncScope(webScope)
+        buffer.record(listOf("com.browser/.A"), nowMs = 10_000L, scope = webScope)
+        assertTrue(buffer.take(nowMs = 10_000L + 600_001L).isEmpty())
+    }
 }

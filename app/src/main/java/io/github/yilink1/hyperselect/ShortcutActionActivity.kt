@@ -1,5 +1,6 @@
 package io.github.yilink1.hyperselect
 
+import android.annotation.SuppressLint
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -210,6 +211,7 @@ class ShortcutActionActivity : ManageListActivity() {
         }
     }
 
+    @SuppressLint("WrongConstant")
     override fun loadItems(pm: PackageManager, blacklist: Set<String>): List<TextActionItem> {
         shortcutInfoMap.clear()
         val launcherApps = getSystemService(LauncherApps::class.java) ?: return emptyList()

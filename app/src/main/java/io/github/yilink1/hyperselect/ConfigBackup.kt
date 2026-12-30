@@ -49,7 +49,7 @@ object ConfigBackup {
                 for (i in 0 until arr.length()) {
                     val obj = arr.optJSONObject(i) ?: continue
                     val item = TileBackupItem.fromJson(obj, fallbackSnapshotName)
-                    if (item.tiles.isNotBlank()) {
+                    if (TileSettings.hasTiles(item.tiles)) {
                         tileBackups.add(item)
                     }
                 }
