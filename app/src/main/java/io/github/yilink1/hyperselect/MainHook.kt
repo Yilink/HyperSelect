@@ -36,6 +36,7 @@ class MainHook : XposedModule() {
 
     companion object {
         private const val TAG = "HyperSelect"
+        private const val MODULE_PACKAGE = "io.github.yilink1.hyperselect"
         private const val VOICE_ASSIST_PACKAGE = "com.miui.voiceassist"
         private const val AI_EDITOR_WAKE_UP = "xiaoai.supportAIEditorWakeUp"
         const val EXTRA_RAW_QUERY = "io.github.yilink1.hyperselect.EXTRA_RAW_QUERY"
@@ -67,10 +68,19 @@ class MainHook : XposedModule() {
         private var observerRegistered = false
 
         @Volatile
-        private var moduleUid = -1
+        private var qsObserverRegistered = false
+
+        @Volatile
+        private var moduleAppId = -1
 
         @Volatile
         private var resolverAppId = -1
+
+        @Volatile
+        private var notesAppId = -1
+
+        @Volatile
+        private var cachedSystemContext: Context? = null
 
         private val workerThread = HandlerThread("HyperSelect-Worker").apply {
             setUncaughtExceptionHandler { _, throwable ->
@@ -82,21 +92,24 @@ class MainHook : XposedModule() {
     }
 
     @Volatile private var servicesReady = false
+    @Volatile private var bootCompleted = false
     private val refreshLock = Any()
     private var refreshAt = Long.MAX_VALUE
     private var retryDelayMs = 1_000L
-    private var settingsProviderHooked = false
+    @Volatile private var settingsProviderHooked = false
     private val tileSettingsLock = Any()
+    private val settingsProviderHookTask = Runnable {
+        runCatching { ensureSettingsProviderHooked() }
+    }
     private val refreshTask = Runnable {
         runCatching {
             synchronized(refreshLock) { refreshAt = Long.MAX_VALUE }
             if (!servicesReady) {
                 // Fallback for ROMs without the expected boot-phase method.
-                servicesReady = runCatching {
-                    Class.forName("android.os.SystemProperties")
-                        .getMethod("get", String::class.java)
-                        .invoke(null, "sys.boot_completed") == "1"
-                }.getOrDefault(false)
+                if (isSysBootCompleted()) {
+                    servicesReady = true
+                    bootCompleted = true
+                }
             }
             if (!servicesReady) {
                 scheduleRefresh(1_000L)
@@ -107,6 +120,18 @@ class MainHook : XposedModule() {
                 retryDelayMs = (retryDelayMs * 2).coerceAtMost(60_000L)
             }
         }
+    }
+
+    private fun isSysBootCompleted(): Boolean = runCatching {
+        Class.forName("android.os.SystemProperties")
+            .getMethod("get", String::class.java)
+            .invoke(null, "sys.boot_completed") == "1"
+    }.getOrDefault(false)
+
+    private fun ensureSettingsProviderHooked(context: Context? = null) {
+        if (settingsProviderHooked) return
+        val ctx = context ?: getSystemContext() ?: return
+        settingsProviderHooked = hookSettingsProvider(ctx)
     }
 
     private fun scheduleRefresh(delayMs: Long = 0L) {
@@ -144,9 +169,9 @@ class MainHook : XposedModule() {
         var queryServicesHooked = false
         var shortcutsHooked = false
         var pinShortcutHooked = false
-        var pinAppOpHooked = false
 
         // PHASE_THIRD_PARTY_APPS_CAN_START: application providers may now be started.
+        // PHASE_BOOT_COMPLETED (1000): defer dynamic SettingsProvider hooking until boot completes.
         runCatching {
             Class.forName("com.android.server.SystemServiceManager", false, classLoader)
                 .declaredMethods.filter {
@@ -154,9 +179,16 @@ class MainHook : XposedModule() {
                 }.forEach { method ->
                     hook(method).intercept { chain ->
                         val result = chain.proceed()
-                        if ((chain.args.last() as Int) >= 600 && !servicesReady) {
-                            servicesReady = true
-                            scheduleRefresh()
+                        runCatching {
+                            val phase = chain.args.lastOrNull() as? Int ?: return@runCatching
+                            if (phase >= 600 && !servicesReady) {
+                                servicesReady = true
+                                scheduleRefresh()
+                            }
+                            if (phase >= 1000 && !bootCompleted) {
+                                bootCompleted = true
+                                workerHandler.post(settingsProviderHookTask)
+                            }
                         }
                         result
                     }
@@ -185,26 +217,29 @@ class MainHook : XposedModule() {
             // 5. Hook LauncherAppsService -> filter shortcut list & serve full dump to this module
             shortcutsHooked = hookLauncherShortcuts(classLoader)
             pinShortcutHooked = cachedPinShortcutHooked
-            pinAppOpHooked = cachedPinAppOpHooked
         }.onFailure {
             log(Log.ERROR, TAG, "Failed to hook system_server IPackageManagerBase on Android $sdkInt:\n${Log.getStackTraceString(it)}")
         }
 
+        val pinAppOpStatus = if (pinShortcutHooked) "lazy" else "false"
         // Diagnostic log: printed once on system_server startup
         log(
             Log.INFO,
             TAG,
-            "HyperSelect initialized on Android $sdkInt | Hooks: [resolveIntent=$resolveHooked, queryIntent=$queryHooked, queryOptions=$queryOptionsHooked, queryServices=$queryServicesHooked, getPackageInfo=$getPackageHooked, getApplicationInfo=$getApplicationHooked, shortcuts=$shortcutsHooked, pinShortcut=$pinShortcutHooked, pinAppOp=$pinAppOpHooked]"
+            "HyperSelect initialized on Android $sdkInt | Hooks: [resolveIntent=$resolveHooked, queryIntent=$queryHooked, queryOptions=$queryOptionsHooked, queryServices=$queryServicesHooked, getPackageInfo=$getPackageHooked, getApplicationInfo=$getApplicationHooked, shortcuts=$shortcutsHooked, pinShortcut=$pinShortcutHooked, pinAppOp=$pinAppOpStatus]"
         )
     }
 
     private fun getSystemContext(): Context? {
+        cachedSystemContext?.let { return it }
         return runCatching {
             val activityThreadClass = Class.forName("android.app.ActivityThread")
             val currentActivityThreadMethod = activityThreadClass.getDeclaredMethod("currentActivityThread")
             val activityThread = currentActivityThreadMethod.invoke(null)
             val getSystemContextMethod = activityThreadClass.getDeclaredMethod("getSystemContext")
-            getSystemContextMethod.invoke(activityThread) as? Context
+            (getSystemContextMethod.invoke(activityThread) as? Context)?.also {
+                cachedSystemContext = it
+            }
         }.getOrNull()
     }
 
@@ -213,8 +248,34 @@ class MainHook : XposedModule() {
         val token = Binder.clearCallingIdentity()
         return try {
             val context = getSystemContext() ?: return false
-            if (!settingsProviderHooked) {
-                settingsProviderHooked = hookSettingsProvider(context)
+            // 提前在无服务锁的后台线程缓存模块、intentresolver 与笔记的 appId，避免钩子热路径回调 PMS。
+            try {
+                val ai = context.packageManager.getApplicationInfo(MODULE_PACKAGE, 0)
+                val resolvedAppId = ai.uid % 100_000
+                moduleAppId = if (resolvedAppId >= Process.FIRST_APPLICATION_UID) resolvedAppId else -1
+            } catch (_: PackageManager.NameNotFoundException) {
+                moduleAppId = -1
+            } catch (_: Throwable) {
+            }
+            try {
+                val ai = context.packageManager.getApplicationInfo("com.android.intentresolver", 0)
+                val resolvedAppId = ai.uid % 100_000
+                resolverAppId = if (resolvedAppId > 0) resolvedAppId else -1
+            } catch (_: PackageManager.NameNotFoundException) {
+                resolverAppId = -1
+            } catch (_: Throwable) {
+            }
+            try {
+                val ai = context.packageManager.getApplicationInfo("com.miui.notes", 0)
+                val resolvedAppId = ai.uid % 100_000
+                notesAppId = if (resolvedAppId >= Process.FIRST_APPLICATION_UID) resolvedAppId else -1
+            } catch (_: PackageManager.NameNotFoundException) {
+                notesAppId = -1
+            } catch (_: Throwable) {
+            }
+            if (!settingsProviderHooked && (bootCompleted || isSysBootCompleted())) {
+                bootCompleted = true
+                ensureSettingsProviderHooked(context)
             }
             if (!observerRegistered) {
                 context.contentResolver.registerContentObserver(
@@ -223,6 +284,9 @@ class MainHook : XposedModule() {
                         override fun onChange(selfChange: Boolean) { runCatching { scheduleRefresh() } }
                     }
                 )
+                observerRegistered = true
+            }
+            if (!qsObserverRegistered) {
                 // 普通应用无法读取 sysui_qs_tiles，由 system_server 代读并随规则同步给模块。
                 runCatching {
                     context.contentResolver.registerContentObserver(
@@ -231,8 +295,8 @@ class MainHook : XposedModule() {
                             override fun onChange(selfChange: Boolean) { runCatching { scheduleRefresh() } }
                         }
                     )
+                    qsObserverRegistered = true
                 }
-                observerRegistered = true
             }
             val extras = Bundle().apply {
                 readQsTiles(context).getOrNull()?.let {
@@ -250,10 +314,6 @@ class MainHook : XposedModule() {
             val previousBlockAiWriting = cachedRules?.blockAiWriting
             cachedRules = config
             if (previousBlockAiWriting != config.blockAiWriting) invalidatePackageInfoCache()
-            runCatching {
-                val ai = context.packageManager.getApplicationInfo("com.android.intentresolver", 0)
-                resolverAppId = ai.uid % 100000
-            }
             debugLog {
                 "Rules updated: blacklist=${config.blacklist.size}, order=${config.customOrder.size}, share=${config.shareBlacklist.size}, openWith=${config.openWithBlacklist.size}, shortcuts=${config.shortcutBlacklist.size}, tiles=${config.tileBlacklist.size}"
             }
@@ -276,16 +336,21 @@ class MainHook : XposedModule() {
         }.onFailure { log(Log.WARN, TAG, "Failed to invalidate package info cache", it) }
     }
 
-    private fun isModuleCaller(callingUid: Int, context: Context?): Boolean {
+    private fun isModuleCaller(callingUid: Int, context: Context? = null): Boolean {
         if (callingUid <= 0) return false
-        if (moduleUid > 0 && callingUid == moduleUid) return true
+        val appId = callingUid % 100_000
+        if (appId < Process.FIRST_APPLICATION_UID) return false
+        val cachedAppId = moduleAppId
+        if (cachedAppId > 0) return appId == cachedAppId
+        if (!servicesReady) return false
         val ctx = context ?: getSystemContext() ?: return false
         val token = Binder.clearCallingIdentity()
         return try {
-            val pkgName = ctx.packageManager.getNameForUid(callingUid)
-            if (pkgName == "io.github.yilink1.hyperselect") {
-                moduleUid = callingUid
-                true
+            val ai = ctx.packageManager.getApplicationInfo(MODULE_PACKAGE, 0)
+            val resolvedAppId = ai.uid % 100_000
+            if (resolvedAppId >= Process.FIRST_APPLICATION_UID) {
+                moduleAppId = resolvedAppId
+                appId == resolvedAppId
             } else {
                 false
             }
@@ -296,12 +361,24 @@ class MainHook : XposedModule() {
         }
     }
 
-    private fun isNotesAppCaller(callingUid: Int, context: Context?): Boolean {
+    private fun isNotesAppCaller(callingUid: Int, context: Context? = null): Boolean {
         if (callingUid <= 0) return false
+        val appId = callingUid % 100_000
+        if (appId < Process.FIRST_APPLICATION_UID) return false
+        val cachedAppId = notesAppId
+        if (cachedAppId > 0) return appId == cachedAppId
+        if (!servicesReady) return false
         val ctx = context ?: getSystemContext() ?: return false
         val token = Binder.clearCallingIdentity()
         return try {
-            ctx.packageManager.getPackagesForUid(callingUid)?.contains("com.miui.notes") == true
+            val ai = ctx.packageManager.getApplicationInfo("com.miui.notes", 0)
+            val resolvedAppId = ai.uid % 100_000
+            if (resolvedAppId >= Process.FIRST_APPLICATION_UID) {
+                notesAppId = resolvedAppId
+                appId == resolvedAppId
+            } else {
+                false
+            }
         } catch (_: Throwable) {
             false
         } finally {
@@ -309,17 +386,19 @@ class MainHook : XposedModule() {
         }
     }
 
-    private fun isIntentResolverCaller(callingUid: Int, context: Context?): Boolean {
+    private fun isIntentResolverCaller(callingUid: Int, context: Context? = null): Boolean {
         if (callingUid <= 0) return false
-        val appId = callingUid % 100000
-        if (resolverAppId > 0) {
-            return appId == resolverAppId
+        val appId = callingUid % 100_000
+        val cachedAppId = resolverAppId
+        if (cachedAppId > 0) {
+            return appId == cachedAppId
         }
+        if (!servicesReady) return false
         val ctx = context ?: getSystemContext() ?: return false
         val token = Binder.clearCallingIdentity()
         return try {
             val ai = ctx.packageManager.getApplicationInfo("com.android.intentresolver", 0)
-            val resolvedAppId = ai.uid % 100000
+            val resolvedAppId = ai.uid % 100_000
             resolverAppId = resolvedAppId
             appId == resolvedAppId
         } catch (_: Throwable) {
@@ -377,16 +456,26 @@ class MainHook : XposedModule() {
                     val intent = chain.args[0] as? Intent
 
                     // 1. Block fallback search
-                    if (HookPolicy.isEditorSearch(intent)) {
-                        debugLog { "Blocked editor search [queryIntentActivities]: ${intent?.dataString}" }
-                        return@intercept sliceConstructor.newInstance(emptyList<Any>())
+                    val blockedSlice = runCatching {
+                        if (HookPolicy.isEditorSearch(intent)) {
+                            debugLog { "Blocked editor search [queryIntentActivities]: ${intent?.dataString}" }
+                            sliceConstructor.newInstance(emptyList<Any>())
+                        } else {
+                            null
+                        }
+                    }.getOrNull()
+                    if (blockedSlice != null) {
+                        return@intercept blockedSlice
                     }
 
                     val callingUid = Binder.getCallingUid()
 
                     // 2. Filter & sort PROCESS_TEXT items
                     if (intent != null && Intent.ACTION_PROCESS_TEXT == intent.action) {
-                        val isBypass = intent.getBooleanExtra(EXTRA_RAW_QUERY, false) && isModuleCaller(callingUid, getSystemContext())
+                        // 先判调用方再读 extra，避免在 system_server 对第三方 Intent 解包触发 BadParcelableException
+                        val isBypass = runCatching {
+                            isModuleCaller(callingUid) && intent.getBooleanExtra(EXTRA_RAW_QUERY, false)
+                        }.getOrDefault(false)
 
                         if (isBypass) {
                             return@intercept chain.proceed()
@@ -400,12 +489,21 @@ class MainHook : XposedModule() {
                     }
 
                     // 3. Filter Share Menu & Open With Menu for com.android.intentresolver
-                    if (intent != null && isIntentResolverCaller(callingUid, getSystemContext())) {
-                        val rawResult = chain.proceed()
-                        if (rawResult != null) {
-                            return@intercept processResolverActivities(intent, rawResult, getListMethod, sliceConstructor)
+                    if (intent != null) {
+                        val action = intent.action
+                        val isResolverAction = action == Intent.ACTION_SEND ||
+                            action == Intent.ACTION_SEND_MULTIPLE ||
+                            action == Intent.ACTION_VIEW
+                        val isResolver = isResolverAction && runCatching {
+                            isIntentResolverCaller(callingUid)
+                        }.getOrDefault(false)
+                        if (isResolver) {
+                            val rawResult = chain.proceed()
+                            if (rawResult != null) {
+                                return@intercept processResolverActivities(intent, rawResult, getListMethod, sliceConstructor)
+                            }
+                            return@intercept rawResult
                         }
-                        return@intercept rawResult
                     }
 
                     chain.proceed()
@@ -439,15 +537,25 @@ class MainHook : XposedModule() {
                     val intent = chain.args[3] as? Intent
 
                     // 1. Block fallback search
-                    if (HookPolicy.isEditorSearch(intent)) {
-                        debugLog { "Blocked editor search [queryIntentActivityOptions]: ${intent?.dataString}" }
-                        return@intercept sliceConstructor.newInstance(emptyList<Any>())
+                    val blockedSlice = runCatching {
+                        if (HookPolicy.isEditorSearch(intent)) {
+                            debugLog { "Blocked editor search [queryIntentActivityOptions]: ${intent?.dataString}" }
+                            sliceConstructor.newInstance(emptyList<Any>())
+                        } else {
+                            null
+                        }
+                    }.getOrNull()
+                    if (blockedSlice != null) {
+                        return@intercept blockedSlice
                     }
 
                     // 2. Filter & sort PROCESS_TEXT items (e.g. Firefox Menu.addIntentOptions)
                     if (intent != null && Intent.ACTION_PROCESS_TEXT == intent.action) {
                         val callingUid = Binder.getCallingUid()
-                        val isBypass = intent.getBooleanExtra(EXTRA_RAW_QUERY, false) && isModuleCaller(callingUid, getSystemContext())
+                        // 先判调用方再读 extra，避免在 system_server 对第三方 Intent 解包触发 BadParcelableException
+                        val isBypass = runCatching {
+                            isModuleCaller(callingUid) && intent.getBooleanExtra(EXTRA_RAW_QUERY, false)
+                        }.getOrDefault(false)
 
                         if (isBypass) {
                             return@intercept chain.proceed()
@@ -478,33 +586,40 @@ class MainHook : XposedModule() {
         sliceConstructor: Constructor<*>
     ): Any {
         return runCatching {
+            val rules = cachedRules ?: return rawSlice
+            val blacklist = rules.blacklist
+            val customOrder = rules.customOrder
+            if (blacklist.isEmpty() && customOrder.isEmpty()) return rawSlice
+
             @Suppress("UNCHECKED_CAST")
             val originalList = getListMethod.invoke(rawSlice) as? List<ResolveInfo> ?: return rawSlice
             if (originalList.isEmpty()) return rawSlice
 
-            val rules = cachedRules ?: RuleConfig()
-            val blacklist = rules.blacklist
-            val customOrder = rules.customOrder
-
             // Filter out items in blacklist
-            val filtered = originalList.filterNot { resolveInfo ->
-                val activityInfo = resolveInfo.activityInfo ?: return@filterNot false
-                val pkg = activityInfo.packageName
-                val component = ComponentName(pkg, activityInfo.name).flattenToShortString()
-                blacklist.contains(component) || blacklist.contains(pkg)
+            val filtered = if (blacklist.isNotEmpty()) {
+                originalList.filterNot { resolveInfo ->
+                    val activityInfo = resolveInfo.activityInfo ?: return@filterNot false
+                    val pkg = activityInfo.packageName ?: return@filterNot false
+                    val name = activityInfo.name ?: return@filterNot false
+                    val component = ComponentName(pkg, name).flattenToShortString()
+                    blacklist.contains(component) || blacklist.contains(pkg)
+                }
+            } else {
+                originalList
             }
 
             // Reorder remaining items if custom order is defined
             val resultList = if (customOrder.isNotEmpty()) {
+                val orderMap = HashMap<String, Int>(customOrder.size)
+                for (i in customOrder.indices) {
+                    orderMap.putIfAbsent(customOrder[i], i)
+                }
                 filtered.sortedWith(compareBy { resolveInfo ->
                     val activityInfo = resolveInfo.activityInfo
-                    val pkg = activityInfo?.packageName ?: ""
-                    val component = if (activityInfo != null) ComponentName(pkg, activityInfo.name).flattenToShortString() else ""
-
-                    val orderIndex = customOrder.indexOf(component).takeIf { it >= 0 }
-                        ?: customOrder.indexOf(pkg).takeIf { it >= 0 }
-                        ?: Int.MAX_VALUE
-                    orderIndex
+                    val pkg = activityInfo?.packageName
+                    val name = activityInfo?.name
+                    val component = if (pkg != null && name != null) ComponentName(pkg, name).flattenToShortString() else null
+                    (component?.let { orderMap[it] } ?: pkg?.let { orderMap[it] } ?: Int.MAX_VALUE)
                 })
             } else {
                 filtered
@@ -515,6 +630,8 @@ class MainHook : XposedModule() {
                     "ProcessText applied: before=${originalList.size}, after=${filtered.size}, order=${customOrder.size}"
                 }
             }
+
+            if (filtered.size == originalList.size && customOrder.isEmpty()) return rawSlice
 
             // Create fresh ParceledListSlice with filtered & sorted list
             sliceConstructor.newInstance(resultList)
@@ -559,8 +676,9 @@ class MainHook : XposedModule() {
             val filtered = if (blacklist.isNotEmpty()) {
                 originalList.filterNot { resolveInfo ->
                     val activityInfo = resolveInfo.activityInfo ?: return@filterNot false
-                    val pkg = activityInfo.packageName
-                    val component = ComponentName(pkg, activityInfo.name).flattenToShortString()
+                    val pkg = activityInfo.packageName ?: return@filterNot false
+                    val name = activityInfo.name ?: return@filterNot false
+                    val component = ComponentName(pkg, name).flattenToShortString()
                     blacklist.contains(component) || blacklist.contains(pkg)
                 }
             } else {
@@ -572,19 +690,22 @@ class MainHook : XposedModule() {
             }
 
             val resultList = if (customOrder.isNotEmpty()) {
+                val orderMap = HashMap<String, Int>(customOrder.size)
+                for (i in customOrder.indices) {
+                    orderMap.putIfAbsent(customOrder[i], i)
+                }
                 filtered.sortedWith(compareBy { resolveInfo ->
                     val activityInfo = resolveInfo.activityInfo
-                    val pkg = activityInfo?.packageName ?: ""
-                    val component = if (activityInfo != null) ComponentName(pkg, activityInfo.name).flattenToShortString() else ""
-
-                    val orderIndex = customOrder.indexOf(component).takeIf { it >= 0 }
-                        ?: customOrder.indexOf(pkg).takeIf { it >= 0 }
-                        ?: Int.MAX_VALUE
-                    orderIndex
+                    val pkg = activityInfo?.packageName
+                    val name = activityInfo?.name
+                    val component = if (pkg != null && name != null) ComponentName(pkg, name).flattenToShortString() else null
+                    (component?.let { orderMap[it] } ?: pkg?.let { orderMap[it] } ?: Int.MAX_VALUE)
                 })
             } else {
                 filtered
             }
+
+            if (filtered.size == originalList.size && customOrder.isEmpty()) return rawSlice
 
             sliceConstructor.newInstance(resultList)
         }.getOrDefault(rawSlice)
@@ -607,27 +728,29 @@ class MainHook : XposedModule() {
 
             hook(getApplicationInfoMethod).intercept { chain ->
                 val result = chain.proceed()
-                if (chain.args[0] != VOICE_ASSIST_PACKAGE || cachedRules?.blockAiWriting != true ||
-                    Binder.getCallingPid() == Process.myPid()
-                ) return@intercept result
+                runCatching {
+                    if (chain.args[0] != VOICE_ASSIST_PACKAGE || cachedRules?.blockAiWriting != true ||
+                        Binder.getCallingPid() == Process.myPid()
+                    ) return@runCatching result
 
-                val original = result as? ApplicationInfo ?: return@intercept result
-                val metadata = original.metaData
-                if (metadata == null || !metadata.getBoolean(AI_EDITOR_WAKE_UP)) {
-                    debugLog {
-                        "[getApplicationInfo] Observed $VOICE_ASSIST_PACKAGE query (hasMetaData=${metadata != null}, flags=${chain.args[1]}) for pid=${Binder.getCallingPid()}, uid=${Binder.getCallingUid()} (not suppressed)"
+                    val original = result as? ApplicationInfo ?: return@runCatching result
+                    val metadata = original.metaData
+                    if (metadata == null || !metadata.getBoolean(AI_EDITOR_WAKE_UP)) {
+                        debugLog {
+                            "[getApplicationInfo] Observed $VOICE_ASSIST_PACKAGE query (hasMetaData=${metadata != null}, flags=${chain.args[1]}) for pid=${Binder.getCallingPid()}, uid=${Binder.getCallingUid()} (not suppressed)"
+                        }
+                        return@runCatching original
                     }
-                    return@intercept original
-                }
 
-                debugLog {
-                    "[getApplicationInfo] Suppressed $AI_EDITOR_WAKE_UP for pid=${Binder.getCallingPid()}, uid=${Binder.getCallingUid()}, flags=${chain.args[1]}"
-                }
-                // MiuixEditor reads this flag before adding the item in the host app.
-                // Copy the result so the package manager's own metadata stays intact.
-                ApplicationInfo(original).apply {
-                    metaData = Bundle(metadata).apply { putBoolean(AI_EDITOR_WAKE_UP, false) }
-                }
+                    debugLog {
+                        "[getApplicationInfo] Suppressed $AI_EDITOR_WAKE_UP for pid=${Binder.getCallingPid()}, uid=${Binder.getCallingUid()}, flags=${chain.args[1]}"
+                    }
+                    // MiuixEditor reads this flag before adding the item in the host app.
+                    // Copy the result so the package manager's own metadata stays intact.
+                    ApplicationInfo(original).apply {
+                        metaData = Bundle(metadata).apply { putBoolean(AI_EDITOR_WAKE_UP, false) }
+                    }
+                }.getOrDefault(result)
             }
             true
         }.onFailure {
@@ -655,17 +778,18 @@ class MainHook : XposedModule() {
                 hook(queryServicesMethod).intercept { chain ->
                     val intent = chain.args[0] as? Intent
                     if (intent != null && intent.action == "android.service.quicksettings.action.QS_TILE") {
-                        val callingUid = Binder.getCallingUid()
-                        // HyperSelect app itself needs to see all tiles, so bypass filtering
-                        if (isModuleCaller(callingUid, getSystemContext())) {
-                            return@intercept chain.proceed()
-                        }
                         val config = cachedRules
                         if (config != null && config.tileBlacklist.isNotEmpty()) {
+                            // HyperSelect app itself needs to see all tiles, so bypass filtering
+                            val isModule = runCatching { isModuleCaller(Binder.getCallingUid()) }.getOrDefault(false)
+                            if (isModule) {
+                                return@intercept chain.proceed()
+                            }
                             val rawResult = chain.proceed()
                             if (rawResult != null) {
                                 return@intercept processTileServices(rawResult, config.tileBlacklist, getListMethod, sliceConstructor)
                             }
+                            return@intercept rawResult
                         }
                     }
                     chain.proceed()
@@ -686,15 +810,20 @@ class MainHook : XposedModule() {
         getListMethod: Method,
         sliceConstructor: Constructor<*>
     ): Any {
-        @Suppress("UNCHECKED_CAST")
-        val rawList = getListMethod.invoke(rawSlice) as? List<ResolveInfo> ?: return rawSlice
-        val filtered = rawList.filter { rInfo ->
-            val sInfo = rInfo.serviceInfo ?: return@filter true
-            val pkg = sInfo.packageName
-            val comp = ComponentName(pkg, sInfo.name).flattenToShortString()
-            !blacklist.contains(comp) && !blacklist.contains(pkg)
-        }
-        return sliceConstructor.newInstance(filtered)
+        return runCatching {
+            @Suppress("UNCHECKED_CAST")
+            val rawList = getListMethod.invoke(rawSlice) as? List<ResolveInfo> ?: return rawSlice
+            if (rawList.isEmpty()) return rawSlice
+            val filtered = rawList.filter { rInfo ->
+                val sInfo = rInfo.serviceInfo ?: return@filter true
+                val pkg = sInfo.packageName ?: return@filter true
+                val name = sInfo.name ?: return@filter true
+                val comp = ComponentName(pkg, name).flattenToShortString()
+                !blacklist.contains(comp) && !blacklist.contains(pkg)
+            }
+            if (filtered.size == rawList.size) return rawSlice
+            sliceConstructor.newInstance(filtered)
+        }.getOrDefault(rawSlice)
     }
 
 
@@ -730,7 +859,7 @@ class MainHook : XposedModule() {
             }
             if (ensurePermission != null) {
                 hook(ensurePermission).intercept { chain ->
-                    if (isModuleCaller(Binder.getCallingUid(), getSystemContext())) {
+                    if (runCatching { isModuleCaller(Binder.getCallingUid()) }.getOrDefault(false)) {
                         return@intercept null
                     }
                     chain.proceed()
@@ -753,8 +882,11 @@ class MainHook : XposedModule() {
                     // OS 2（Android 15）上 ensureShortcutPermission 被内联，实际会走到这里。
                     // callingUid 在两处签名里都是 args[3]，早先按 args[2]/args[1] 读会拿到 pid/userId，
                     // 导致模块 uid 判定失败、抛出 SecurityException、列表为空。
-                    val callingUid = chain.args.getOrNull(3) as? Int
-                    if (callingUid != null && isModuleCaller(callingUid, getSystemContext())) {
+                    val allow = runCatching {
+                        val callingUid = chain.args.getOrNull(3) as? Int
+                        callingUid != null && isModuleCaller(callingUid)
+                    }.getOrDefault(false)
+                    if (allow) {
                         return@intercept true
                     }
                     chain.proceed()
@@ -771,8 +903,11 @@ class MainHook : XposedModule() {
             }
             if (servicePermission != null) {
                 hook(servicePermission).intercept { chain ->
-                    val callingUid = chain.args.getOrNull(3) as? Int
-                    if (callingUid != null && isModuleCaller(callingUid, getSystemContext())) {
+                    val allow = runCatching {
+                        val callingUid = chain.args.getOrNull(3) as? Int
+                        callingUid != null && isModuleCaller(callingUid)
+                    }.getOrDefault(false)
+                    if (allow) {
                         return@intercept true
                     }
                     chain.proceed()
@@ -790,11 +925,13 @@ class MainHook : XposedModule() {
             }
             if (verifyShortcutPkg != null) {
                 hook(verifyShortcutPkg).intercept { chain ->
-                    val callerUid = Binder.getCallingUid()
-                    val si = chain.args[1] as? ShortcutInfo
-                    if (si != null && isModuleCaller(callerUid, getSystemContext()) &&
-                        UserHandle.getUserHandleForUid(callerUid) == si.userHandle
-                    ) {
+                    val allow = runCatching {
+                        val callerUid = Binder.getCallingUid()
+                        val si = chain.args[1] as? ShortcutInfo
+                        si != null && isModuleCaller(callerUid) &&
+                            UserHandle.getUserHandleForUid(callerUid) == si.userHandle
+                    }.getOrDefault(false)
+                    if (allow) {
                         return@intercept null
                     }
                     chain.proceed()
@@ -802,9 +939,8 @@ class MainHook : XposedModule() {
             }
 
             if (serviceClass != null) {
-                cachedPinShortcutHooked = hookRequestPinShortcut(serviceClass)
+                cachedPinShortcutHooked = hookRequestPinShortcut(serviceClass, classLoader)
             }
-            cachedPinAppOpHooked = hookInstallShortcutAppOp(classLoader)
 
             val queryWrapperClass = runCatching {
                 Class.forName("android.content.pm.ShortcutQueryWrapper", false, classLoader)
@@ -823,39 +959,41 @@ class MainHook : XposedModule() {
             }
             if (serviceGetShortcuts != null) {
                 hook(serviceGetShortcuts).intercept { chain ->
-                    val raw = chain.proceed()
-                    if (raw == null) return@intercept raw
-                    val callerUid = Binder.getCallingUid()
-                    if (isModuleCaller(callerUid, getSystemContext())) return@intercept raw
-                    // 仅查询已固定到桌面的快捷方式时放行，避免把用户已创建到桌面的入口一起过滤掉。
-                    val matchFlags = chain.args.getOrNull(1) as? Int ?: 0
-                    val isPinnedOnly = (matchFlags and SM_SHORTCUT_PINNED_MASK) != 0 &&
-                        (matchFlags and SM_SHORTCUT_MENU_MASK) == 0
-                    if (isPinnedOnly) return@intercept raw
-                    val blacklist = cachedRules?.shortcutBlacklist ?: emptySet()
-                    if (blacklist.isEmpty()) return@intercept raw
-                    filterShortcuts(raw, getListMethod, sliceConstructor, blacklist, "ShortcutService", callerUid)
+                    val raw = chain.proceed() ?: return@intercept null
+                    runCatching {
+                        val blacklist = cachedRules?.shortcutBlacklist ?: emptySet()
+                        if (blacklist.isEmpty()) return@runCatching raw
+                        // 仅查询已固定到桌面的快捷方式时放行，避免把用户已创建到桌面的入口一起过滤掉。
+                        val matchFlags = chain.args.getOrNull(1) as? Int ?: 0
+                        val isPinnedOnly = (matchFlags and SM_SHORTCUT_PINNED_MASK) != 0 &&
+                            (matchFlags and SM_SHORTCUT_MENU_MASK) == 0
+                        if (isPinnedOnly) return@runCatching raw
+                        val callerUid = Binder.getCallingUid()
+                        if (isModuleCaller(callerUid)) return@runCatching raw
+                        filterShortcuts(raw, getListMethod, sliceConstructor, blacklist, "ShortcutService", callerUid)
+                    }.getOrDefault(raw)
                 }
             } else {
                 log(Log.WARN, TAG, "ShortcutService.getShortcuts not found")
             }
 
             hook(getShortcuts).intercept { chain ->
-                val raw = chain.proceed()
-                if (raw == null) return@intercept raw
-                val callerUid = Binder.getCallingUid()
-                // 本模块自己的枚举必须拿全量，「已隐藏」栏才有条目可以恢复。
-                if (isModuleCaller(callerUid, getSystemContext())) return@intercept raw
-                // 桌面重启或刷新已固定图标时仅带 FLAG_MATCH_PINNED，放行以免桌面快捷方式失效。
-                val queryFlags = chain.args.getOrNull(1)?.let { q ->
-                    runCatching { getQueryFlagsMethod?.invoke(q) as? Int }.getOrNull()
-                } ?: 0
-                val isPinnedOnly = (queryFlags and LAUNCHER_SHORTCUT_PINNED_MASK) != 0 &&
-                    (queryFlags and LAUNCHER_SHORTCUT_MENU_MASK) == 0
-                if (isPinnedOnly) return@intercept raw
-                val blacklist = cachedRules?.shortcutBlacklist ?: emptySet()
-                if (blacklist.isEmpty()) return@intercept raw
-                filterShortcuts(raw, getListMethod, sliceConstructor, blacklist, "LauncherApps", callerUid)
+                val raw = chain.proceed() ?: return@intercept null
+                runCatching {
+                    val blacklist = cachedRules?.shortcutBlacklist ?: emptySet()
+                    if (blacklist.isEmpty()) return@runCatching raw
+                    // 桌面重启或刷新已固定图标时仅带 FLAG_MATCH_PINNED，放行以免桌面快捷方式失效。
+                    val queryFlags = chain.args.getOrNull(1)?.let { q ->
+                        runCatching { getQueryFlagsMethod?.invoke(q) as? Int }.getOrNull()
+                    } ?: 0
+                    val isPinnedOnly = (queryFlags and LAUNCHER_SHORTCUT_PINNED_MASK) != 0 &&
+                        (queryFlags and LAUNCHER_SHORTCUT_MENU_MASK) == 0
+                    if (isPinnedOnly) return@runCatching raw
+                    val callerUid = Binder.getCallingUid()
+                    // 本模块自己的枚举必须拿全量，「已隐藏」栏才有条目可以恢复。
+                    if (isModuleCaller(callerUid)) return@runCatching raw
+                    filterShortcuts(raw, getListMethod, sliceConstructor, blacklist, "LauncherApps", callerUid)
+                }.getOrDefault(raw)
             }
             true
         }.onFailure {
@@ -869,10 +1007,27 @@ class MainHook : XposedModule() {
     @Volatile
     private var cachedPinShortcutHooked = false
 
+    private val pinAppOpHookLock = Any()
+
+    @Volatile
+    private var pinAppOpHookAttempted = false
+
     @Volatile
     private var cachedPinAppOpHooked = false
 
-    private fun hookRequestPinShortcut(serviceClass: Class<*>): Boolean {
+    private fun ensurePinAppOpHooked(classLoader: ClassLoader): Boolean {
+        if (pinAppOpHookAttempted) return cachedPinAppOpHooked
+        synchronized(pinAppOpHookLock) {
+            if (pinAppOpHookAttempted) return cachedPinAppOpHooked
+            val hooked = hookInstallShortcutAppOp(classLoader)
+            cachedPinAppOpHooked = hooked
+            pinAppOpHookAttempted = true
+            log(Log.INFO, TAG, "Lazy AppOpsService pin hook initialized: hooked=$hooked")
+            return hooked
+        }
+    }
+
+    private fun hookRequestPinShortcut(serviceClass: Class<*>, classLoader: ClassLoader): Boolean {
         val methods = serviceClass.declaredMethods.filter { m ->
             m.name == "requestPinShortcut" &&
                 m.parameterTypes.size in 4..5 &&
@@ -904,7 +1059,7 @@ class MainHook : XposedModule() {
 
                 if (shortcut == null ||
                     shortcut.`package` == callerPkg ||
-                    !isModuleCaller(callerUid, getSystemContext()) ||
+                    !isModuleCaller(callerUid) ||
                     UserHandle.getUserHandleForUid(callerUid) != shortcut.userHandle
                 ) {
                     return@intercept chain.proceed()
@@ -942,6 +1097,11 @@ class MainHook : XposedModule() {
                 }
 
                 val targetPkg = shortcut.`package`
+                // 仅在真正发起跨包固定快捷方式时才按需挂钩 AppOpsService（且在持 mServiceLock 之前），
+                // 避免开机阶段提前触碰高并发热路径 AppOpsService.checkOperationImpl/noteOperationImpl。
+                if (!targetPkg.isNullOrBlank()) {
+                    ensurePinAppOpHooked(classLoader)
+                }
                 val grant = if (!targetPkg.isNullOrBlank()) {
                     PendingPinGrant(
                         pkg = targetPkg,
@@ -1080,14 +1240,19 @@ class MainHook : XposedModule() {
             for (m in checkTargets) {
                 val methodName = m.name
                 hook(m).intercept { chain ->
-                    val code = chain.args[0] as? Int ?: return@intercept chain.proceed()
-                    if (code != MIUI_OP_INSTALL_SHORTCUT) return@intercept chain.proceed()
-                    val uid = chain.args[1] as? Int ?: return@intercept chain.proceed()
-                    val pkg = chain.args[2] as? String
-                    if (isPendingPinAllowed(code, uid, pkg)) {
-                        debugLog { "Allowed transient MIUIOP(10017) [$methodName] for $pkg" }
-                        return@intercept 0 // AppOpsManager.MODE_ALLOWED
-                    }
+                    val allow = runCatching {
+                        val code = chain.args.getOrNull(0) as? Int ?: return@runCatching false
+                        if (code != MIUI_OP_INSTALL_SHORTCUT) return@runCatching false
+                        val uid = chain.args.getOrNull(1) as? Int ?: return@runCatching false
+                        val pkg = chain.args.getOrNull(2) as? String
+                        if (isPendingPinAllowed(code, uid, pkg)) {
+                            debugLog { "Allowed transient MIUIOP(10017) [$methodName] for $pkg" }
+                            true
+                        } else {
+                            false
+                        }
+                    }.getOrDefault(false)
+                    if (allow) return@intercept 0 // AppOpsManager.MODE_ALLOWED
                     chain.proceed()
                 }
             }
@@ -1097,22 +1262,22 @@ class MainHook : XposedModule() {
                 for (m in noteTargets) {
                     val methodName = m.name
                     hook(m).intercept { chain ->
-                        val code = chain.args[0] as? Int ?: return@intercept chain.proceed()
-                        if (code != MIUI_OP_INSTALL_SHORTCUT) return@intercept chain.proceed()
-                        val uid = chain.args[1] as? Int ?: return@intercept chain.proceed()
-                        val pkg = chain.args[2] as? String
-                        if (isPendingPinAllowed(code, uid, pkg)) {
-                            val attrTag = chain.args[3] as? String
-                            val allowed = runCatching {
+                        val allowed = runCatching {
+                            val code = chain.args.getOrNull(0) as? Int ?: return@runCatching null
+                            if (code != MIUI_OP_INSTALL_SHORTCUT) return@runCatching null
+                            val uid = chain.args.getOrNull(1) as? Int ?: return@runCatching null
+                            val pkg = chain.args.getOrNull(2) as? String
+                            if (!isPendingPinAllowed(code, uid, pkg)) return@runCatching null
+                            val attrTag = chain.args.getOrNull(3) as? String
+                            runCatching {
                                 ctor.newInstance(0, code, attrTag, pkg)
                             }.onFailure {
                                 log(Log.WARN, TAG, "Failed to construct SyncNotedAppOp for $pkg", it)
-                            }.getOrNull()
-                            if (allowed != null) {
+                            }.getOrNull()?.also {
                                 debugLog { "Allowed transient MIUIOP(10017) [$methodName] for $pkg" }
-                                return@intercept allowed
                             }
-                        }
+                        }.getOrNull()
+                        if (allowed != null) return@intercept allowed
                         chain.proceed()
                     }
                 }
@@ -1171,22 +1336,26 @@ class MainHook : XposedModule() {
                 "call", String::class.java, String::class.java, Bundle::class.java
             )
             hook(call).intercept { chain ->
-                val method = chain.args[0] as? String
+                val method = chain.args.getOrNull(0) as? String
                 if (method == TileSettings.READ || method == TileSettings.ADD ||
                     method == TileSettings.REMOVE || method == TileSettings.RESTORE
                 ) {
-                    val uid = Binder.getCallingUid()
-                    if (UserHandle.getUserHandleForUid(uid) != Process.myUserHandle() ||
-                        !isModuleCaller(uid, context)
-                    ) return@intercept Bundle()
+                    return@intercept runCatching {
+                        val uid = Binder.getCallingUid()
+                        if (UserHandle.getUserHandleForUid(uid) != Process.myUserHandle() ||
+                            !isModuleCaller(uid, context)
+                        ) return@runCatching Bundle()
 
-                    val provider = chain.thisObject as ContentProvider
-                    val identity = provider.clearCallingIdentity()
-                    try {
-                        return@intercept handleTileRequest(context, method, chain.args[1] as? String)
-                    } finally {
-                        provider.restoreCallingIdentity(identity)
-                    }
+                        val provider = chain.thisObject as? ContentProvider ?: return@runCatching Bundle()
+                        val identity = provider.clearCallingIdentity()
+                        try {
+                            handleTileRequest(context, method, chain.args.getOrNull(1) as? String)
+                        } finally {
+                            provider.restoreCallingIdentity(identity)
+                        }
+                    }.onFailure {
+                        log(Log.WARN, TAG, "Quick settings $method handler failed", it)
+                    }.getOrDefault(Bundle())
                 }
                 chain.proceed()
             }
@@ -1300,30 +1469,35 @@ class MainHook : XposedModule() {
                 flags: Long,
                 proceed: () -> Any?
             ): Any? {
-                val rules = cachedRules ?: RuleConfig()
-                if (rules.blockAiWriting && pkgName == "com.miui.notes") {
+                val shouldSpoof = runCatching {
+                    val rules = cachedRules ?: RuleConfig()
+                    if (!rules.blockAiWriting || pkgName != "com.miui.notes") return@runCatching false
                     val callingPid = Binder.getCallingPid()
+                    if (callingPid == Process.myPid()) return@runCatching false
                     val callingUid = Binder.getCallingUid()
-                    val myPid = Process.myPid()
-                    val context = getSystemContext()
-
-                    if (callingPid != myPid && !isNotesAppCaller(callingUid, context)) {
-                        if (flags == 0L) {
-                            val original = proceed() as? PackageInfo
-                            val result = original?.let { HookPolicy.copyPackageInfo(it) } ?: return original
-                            debugLog {
-                                "[$methodName] Spoofing notes versionCode to 1L for pid=$callingPid, uid=$callingUid, flags=$flags"
-                            }
-                            result.longVersionCode = 1L
-                            return result
-                        } else {
+                    if (flags == 0L) {
+                        !isNotesAppCaller(callingUid)
+                    } else {
+                        if (rules.debugLogging && !isNotesAppCaller(callingUid)) {
                             debugLog {
                                 "[$methodName] Observed notes query with flags=$flags for pid=$callingPid, uid=$callingUid (not spoofed)"
                             }
                         }
+                        false
                     }
-                }
-                return proceed()
+                }.getOrDefault(false)
+
+                val original = proceed()
+                if (!shouldSpoof) return original
+                return runCatching {
+                    val pkgInfo = original as? PackageInfo ?: return@runCatching original
+                    val result = HookPolicy.copyPackageInfo(pkgInfo) ?: return@runCatching pkgInfo
+                    debugLog {
+                        "[$methodName] Spoofing notes versionCode to 1L for pid=${Binder.getCallingPid()}, uid=${Binder.getCallingUid()}, flags=$flags"
+                    }
+                    result.longVersionCode = 1L
+                    result
+                }.getOrDefault(original)
             }
 
             // 1. Hook standard getPackageInfo(String, long/int, int)
@@ -1387,10 +1561,12 @@ class MainHook : XposedModule() {
 
     // 点「总是」时，intentresolver 会把弹窗的候选存成 PreferredActivity 的 set，之后系统拿【未过滤】
     // 的候选做 sameSet 校验。sortTargetsList 把隐藏的应用从列表里删了，存下去的 set 就缺了它们，
-    // 「总是」会被系统丢弃。这里记下 VIEW 弹窗里被我们删掉的组件，保存「总是」时补回 set。
-    private val removedViewTargets = LinkedHashSet<ComponentName>()
-    private var removedViewTouchedAt = 0L
-    private val removedViewLock = Any()
+    // 「总是」会被系统丢弃。这里按弹窗目标签名隔离记录 VIEW 弹窗里被删掉的组件，保存「总是」时补回 set。
+    private val removedViewTargets = RemovedTargetsBuffer<ComponentName>(REMOVED_TARGETS_TTL_MS)
+
+    // 最近一次在 intentresolver 进程内成功解析的规则，用于跨进程 IPC 偶发失败时保底不退回空规则。
+    @Volatile
+    private var cachedResolverRules: RuleConfig? = null
 
     // 每个 MiuiChooserGridAdapter 实例在构造阶段读取并冻结一次是否隐藏小米互传，
     // 保证 <init> / getItemCount / getItemViewType / onBindViewHolder 始终一致且滚动零 IPC。
@@ -1402,24 +1578,6 @@ class MainHook : XposedModule() {
     // 确保 <init> / getItemCount / getItemViewType / onBindViewHolder 始终一致且滚动零 IPC。
     @Volatile
     private var cachedHideDirectShare: Boolean? = null
-
-    private fun recordRemovedViewTargets(removed: Collection<ComponentName>) {
-        if (removed.isEmpty()) return
-        synchronized(removedViewLock) {
-            val now = SystemClock.uptimeMillis()
-            if (now - removedViewTouchedAt > REMOVED_TARGETS_TTL_MS) removedViewTargets.clear()
-            removedViewTouchedAt = now
-            removedViewTargets.addAll(removed)
-        }
-    }
-
-    private fun takeRemovedViewTargets(): List<ComponentName> =
-        synchronized(removedViewLock) {
-            val fresh = SystemClock.uptimeMillis() - removedViewTouchedAt <= REMOVED_TARGETS_TTL_MS
-            val result = if (fresh) removedViewTargets.toList() else emptyList()
-            removedViewTargets.clear()
-            result
-        }
 
     private fun hookIntentResolver(classLoader: ClassLoader) {
         var processSortedListHooked = false
@@ -1464,11 +1622,14 @@ class MainHook : XposedModule() {
                         val adapter = chain.thisObject
                         val context = mContextField?.get(adapter) as? Context
                         val targetIntent = mTargetIntentField?.get(adapter) as? Intent
-                        val action = unwrapIntentAction(targetIntent)
+                        val unwrappedIntent = unwrapTargetIntent(targetIntent)
+                        val action = unwrappedIntent?.action?.takeIf { it.isNotBlank() }
+                        val intentScope = buildTargetIntentSignature(unwrappedIntent)
+                        removedViewTargets.syncScope(intentScope)
                         if (!action.isNullOrBlank()) {
                             latestIntentResolverAction = action
                         }
-                        sortTargetsList(context, action, latestIntentResolverAction, list, "processSortedList")
+                        sortTargetsList(context, action, latestIntentResolverAction, intentScope, list, "processSortedList")
                     }.onFailure {
                         log(Log.ERROR, TAG, "Failed in processSortedList sort hook: ${it.message}", it)
                     }
@@ -1492,7 +1653,7 @@ class MainHook : XposedModule() {
                         @Suppress("UNCHECKED_CAST")
                         val list = chain.args[0] as? MutableList<Any> ?: return@runCatching
                         val fallbackAction = latestIntentResolverAction ?: Intent.ACTION_SEND
-                        sortTargetsList(null, null, fallbackAction, list, "MiuiChooserGrid")
+                        sortTargetsList(null, null, fallbackAction, null, list, "MiuiChooserGrid")
                     }.onFailure {
                         log(Log.ERROR, TAG, "Failed in MiuiChooserGrid onPostExecute hook: ${it.message}", it)
                     }
@@ -1518,7 +1679,7 @@ class MainHook : XposedModule() {
                         @Suppress("UNCHECKED_CAST")
                         val list = chain.args[0] as? MutableList<Any> ?: return@runCatching
                         val fallbackAction = latestIntentResolverAction ?: Intent.ACTION_SEND
-                        sortTargetsList(null, null, fallbackAction, list, "ChooserListAdapter2")
+                        sortTargetsList(null, null, fallbackAction, null, list, "ChooserListAdapter2")
                     }.onFailure {
                         log(Log.ERROR, TAG, "Failed in ChooserListAdapter\$2 onPostExecute hook: ${it.message}", it)
                     }
@@ -1560,11 +1721,14 @@ class MainHook : XposedModule() {
                         val controller = chain.thisObject
                         val context = mContextField?.get(controller) as? Context
                         val targetIntent = mTargetIntentField?.get(controller) as? Intent
-                        val action = unwrapIntentAction(targetIntent)
+                        val unwrappedIntent = unwrapTargetIntent(targetIntent)
+                        val action = unwrappedIntent?.action?.takeIf { it.isNotBlank() }
+                        val intentScope = buildTargetIntentSignature(unwrappedIntent)
+                        removedViewTargets.syncScope(intentScope)
                         if (!action.isNullOrBlank()) {
                             latestIntentResolverAction = action
                         }
-                        sortTargetsList(context, action, latestIntentResolverAction, targets, "ResolverListController.sort")
+                        sortTargetsList(context, action, latestIntentResolverAction, intentScope, targets, "ResolverListController.sort")
                     }.onFailure {
                         log(Log.ERROR, TAG, "Failed in ResolverListController.sort hook: ${it.message}", it)
                     }
@@ -1594,7 +1758,7 @@ class MainHook : XposedModule() {
                             val merged = runCatching {
                                 @Suppress("UNCHECKED_CAST")
                                 val set = chain.args[setParamIndex] as? Array<ComponentName> ?: return@runCatching null
-                                val extra = takeRemovedViewTargets().filter { it !in set }
+                                val extra = removedViewTargets.take(SystemClock.uptimeMillis()).filter { it !in set }
                                 if (resolverDebugLogging) {
                                     log(Log.INFO, TAG, "${addMethod.name}: set=${set.size}, restoring=${extra.map { it.flattenToShortString() }}")
                                 }
@@ -1636,14 +1800,12 @@ class MainHook : XposedModule() {
                 }.getOrNull()
 
                 hook(miShareMethod).intercept { chain ->
-                    val adapter = chain.thisObject
-                    val hide = if (adapter != null) {
+                    val hide = runCatching {
+                        val adapter = chain.thisObject ?: return@runCatching false
                         shouldHideMiShare(adapter) {
                             runCatching { chooserActivityField?.get(adapter) as? Context }.getOrNull()
                         }
-                    } else {
-                        false
-                    }
+                    }.getOrDefault(false)
                     if (hide) 0 else chain.proceed()
                 }
                 miShareRowHooked = true
@@ -1663,9 +1825,12 @@ class MainHook : XposedModule() {
             }
             if (isAvailableMethod != null) {
                 hook(isAvailableMethod).intercept { chain ->
-                    val ctx = chain.args.firstOrNull() as? Context
-                    val cacheKey = ctx as? android.app.Activity
-                    if (shouldHideMiShare(cacheKey) { ctx }) false else chain.proceed()
+                    val hide = runCatching {
+                        val ctx = chain.args.firstOrNull() as? Context
+                        val cacheKey = unwrapActivity(ctx)
+                        shouldHideMiShare(cacheKey) { ctx }
+                    }.getOrDefault(false)
+                    if (hide) false else chain.proceed()
                 }
                 miShareAvailHooked = true
             }
@@ -1680,8 +1845,11 @@ class MainHook : XposedModule() {
             val createLoaderMethods = chooserClass.declaredMethods.filter { it.name == "createShortcutLoader" }
             for (method in createLoaderMethods) {
                 hook(method).intercept { chain ->
-                    val ctx = (chain.args.firstOrNull() as? Context) ?: (chain.thisObject as? Context)
-                    if (refreshHideDirectShare(ctx)) null else chain.proceed()
+                    val hide = runCatching {
+                        val ctx = (chain.args.firstOrNull() as? Context) ?: (chain.thisObject as? Context)
+                        refreshHideDirectShare(ctx)
+                    }.getOrDefault(false)
+                    if (hide) null else chain.proceed()
                 }
             }
             shortcutLoaderCount = createLoaderMethods.size
@@ -1697,22 +1865,24 @@ class MainHook : XposedModule() {
             }
             if (initMethod != null) {
                 hook(initMethod).intercept { chain ->
-                    val gridAdapter = chain.args.firstOrNull()
-                    val ctx = runCatching {
-                        val listAdapter = gridAdapter?.javaClass?.getDeclaredField("mChooserListAdapter")
-                            ?.apply { isAccessible = true }?.get(gridAdapter)
-                        var curr: Class<*>? = listAdapter?.javaClass
-                        var found: Context? = null
-                        while (curr != null && curr != Any::class.java && found == null) {
-                            runCatching {
-                                found = curr.getDeclaredField("mContext")
-                                    .apply { isAccessible = true }.get(listAdapter) as? Context
+                    runCatching {
+                        val gridAdapter = chain.args.firstOrNull()
+                        val ctx = runCatching {
+                            val listAdapter = gridAdapter?.javaClass?.getDeclaredField("mChooserListAdapter")
+                                ?.apply { isAccessible = true }?.get(gridAdapter)
+                            var curr: Class<*>? = listAdapter?.javaClass
+                            var found: Context? = null
+                            while (curr != null && curr != Any::class.java && found == null) {
+                                runCatching {
+                                    found = curr.getDeclaredField("mContext")
+                                        .apply { isAccessible = true }.get(listAdapter) as? Context
+                                }
+                                curr = curr.superclass
                             }
-                            curr = curr.superclass
-                        }
-                        found
-                    }.getOrNull()
-                    refreshHideDirectShare(ctx)
+                            found
+                        }.getOrNull()
+                        refreshHideDirectShare(ctx)
+                    }
                     chain.proceed()
                 }
                 gridStubInitHooked = true
@@ -1733,14 +1903,16 @@ class MainHook : XposedModule() {
                 }.getOrNull()
 
                 hook(directShareMethod).intercept { chain ->
-                    val adapter = chain.thisObject
-                    val hide = shouldHideDirectShare {
-                        if (adapter != null) {
-                            runCatching { chooserActivityField?.get(adapter) as? Context }.getOrNull()
-                        } else {
-                            null
+                    val hide = runCatching {
+                        val adapter = chain.thisObject
+                        shouldHideDirectShare {
+                            if (adapter != null) {
+                                runCatching { chooserActivityField?.get(adapter) as? Context }.getOrNull()
+                            } else {
+                                null
+                            }
                         }
-                    }
+                    }.getOrDefault(false)
                     if (hide) 0 else chain.proceed()
                 }
                 directShareRowHooked = true
@@ -1757,7 +1929,8 @@ class MainHook : XposedModule() {
             }
             if (serviceRowMethod != null) {
                 hook(serviceRowMethod).intercept { chain ->
-                    if (shouldHideDirectShare { null }) 0 else chain.proceed()
+                    val hide = runCatching { shouldHideDirectShare { null } }.getOrDefault(false)
+                    if (hide) 0 else chain.proceed()
                 }
                 serviceTargetRowHooked = true
             }
@@ -1769,10 +1942,24 @@ class MainHook : XposedModule() {
         resolverHooksSummaryLogged = false
     }
 
+    private fun unwrapActivity(context: Context?): android.app.Activity? {
+        var current = context
+        var depth = 0
+        while (current is android.content.ContextWrapper && depth < 10) {
+            if (current is android.app.Activity) return current
+            current = current.baseContext
+            depth++
+        }
+        return current as? android.app.Activity
+    }
+
     private fun refreshHideDirectShare(context: Context?): Boolean {
-        val value = readResolverRules(context)?.hideDirectShare ?: false
-        cachedHideDirectShare = value
-        return value
+        val config = readResolverRules(context)
+        if (config != null) {
+            cachedHideDirectShare = config.hideDirectShare
+            return config.hideDirectShare
+        }
+        return cachedHideDirectShare ?: false
     }
 
     private fun shouldHideDirectShare(contextProvider: () -> Context?): Boolean {
@@ -1800,7 +1987,7 @@ class MainHook : XposedModule() {
             Class.forName("android.app.ActivityThread")
                 .getMethod("currentApplication")
                 .invoke(null) as? Context
-        }.getOrNull() ?: return null
+        }.getOrNull() ?: return cachedResolverRules
 
         val bundle = runCatching {
             ctx.contentResolver.call(
@@ -1812,25 +1999,41 @@ class MainHook : XposedModule() {
         }.getOrNull()
 
         val json = bundle?.getString(ConfigProvider.EXTRA_RULES_JSON)
-        return RuleConfig.fromJson(json).also { config ->
-            resolverDebugLogging = config.debugLogging
-            if (config.debugLogging && !resolverHooksSummaryLogged) {
-                resolverHooksSummary?.let { summary ->
-                    resolverHooksSummaryLogged = true
-                    log(Log.INFO, TAG, summary)
-                }
+        val parsed = RuleConfig.parseResponse(json) ?: return cachedResolverRules
+        cachedResolverRules = parsed
+        cachedHideDirectShare = parsed.hideDirectShare
+        resolverDebugLogging = parsed.debugLogging
+        if (parsed.debugLogging && !resolverHooksSummaryLogged) {
+            resolverHooksSummary?.let { summary ->
+                resolverHooksSummaryLogged = true
+                log(Log.INFO, TAG, summary)
             }
         }
+        return parsed
     }
 
-    private fun unwrapIntentAction(intent: Intent?): String? {
-        val action = intent?.action?.takeIf { it.isNotBlank() } ?: return null
-        if (action == Intent.ACTION_CHOOSER) {
+    private fun unwrapTargetIntent(intent: Intent?): Intent? {
+        if (intent == null) return null
+        if (intent.action == Intent.ACTION_CHOOSER) {
             @Suppress("DEPRECATION")
-            val inner = intent.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)
-            return inner?.action?.takeIf { it.isNotBlank() }
+            return runCatching { intent.getParcelableExtra<Intent>(Intent.EXTRA_INTENT) }.getOrNull() ?: intent
         }
-        return action
+        return intent
+    }
+
+    private fun unwrapIntentAction(intent: Intent?): String? =
+        unwrapTargetIntent(intent)?.action?.takeIf { it.isNotBlank() }
+
+    private fun buildTargetIntentSignature(intent: Intent?): String? {
+        val target = unwrapTargetIntent(intent) ?: return null
+        val uri = runCatching { target.data }.getOrNull()
+        return HookPolicy.buildIntentSignature(
+            action = target.action,
+            mimeType = target.type,
+            scheme = uri?.scheme,
+            host = uri?.host,
+            lastPathSegment = uri?.lastPathSegment
+        )
     }
 
     private fun resolveEffectiveAction(
@@ -1859,6 +2062,7 @@ class MainHook : XposedModule() {
         context: Context?,
         authoritativeAction: String?,
         fallbackAction: String?,
+        authoritativeScope: String?,
         targets: MutableList<Any>,
         sourceTag: String
     ) {
@@ -1866,6 +2070,9 @@ class MainHook : XposedModule() {
         val config = readResolverRules(context) ?: return
 
         val effectiveAction = resolveEffectiveAction(authoritativeAction, fallbackAction, targets)
+        if (authoritativeScope == null && effectiveAction != null && effectiveAction != Intent.ACTION_VIEW) {
+            removedViewTargets.syncScope(effectiveAction)
+        }
 
         val blacklist = when (effectiveAction) {
             Intent.ACTION_VIEW -> config.openWithBlacklist
@@ -1891,8 +2098,10 @@ class MainHook : XposedModule() {
                 log(Log.INFO, TAG, "IntentResolver blacklist filtered [$sourceTag]: before=$beforeCount, after=${targets.size}")
             }
         }
-        // 记录打开方式（VIEW）弹窗中被隐藏的组件，用于在点「总是」时补回 set（用后即清）
-        if (effectiveAction == Intent.ACTION_VIEW) recordRemovedViewTargets(removedComponents)
+        // 记录打开方式（VIEW）弹窗中被隐藏的组件，用于在点「总是」时补回 set（按弹窗签名隔离，用后即清）
+        if (effectiveAction == Intent.ACTION_VIEW) {
+            removedViewTargets.record(removedComponents, SystemClock.uptimeMillis(), authoritativeScope)
+        }
 
         val customOrder = when (effectiveAction) {
             Intent.ACTION_VIEW -> config.openWithCustomOrder
